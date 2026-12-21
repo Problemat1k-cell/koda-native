@@ -56,13 +56,13 @@ class _KodaLiquidAuroraState extends State<KodaLiquidAurora> with SingleTickerPr
       case 'drive':
         return (const Color(0xFFFF522E), const Color(0xFFFF1E74), const Color(0xFFFFC145));
       case 'under':
-        return (const Color(0xFFA24BFF), const Color(0xFF0EA5E9), const Color(0xFFC8FF2E));
+        return (const Color(0xFFA24BFF), const Color(0xFF0EA5E9), const Color(0xFFC4EF72));
       case 'sad':
         return (const Color(0xFF2B7BFF), const Color(0xFF0CC4D4), const Color(0xFF8DA2FF));
       case 'chill':
         return (const Color(0xFF15C8A8), const Color(0xFF3B82F6), const Color(0xFF86FFDE));
       case 'energy':
-        return (const Color(0xFFFFD029), const Color(0xFFFF5E3A), const Color(0xFFC8FF2E));
+        return (const Color(0xFFFFD029), const Color(0xFFFF5E3A), const Color(0xFFC4EF72));
       default:
         return (KodaColors.lime, const Color(0xFF12C48B), const Color(0xFF4CE4FF));
     }

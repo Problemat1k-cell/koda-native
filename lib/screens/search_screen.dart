@@ -30,7 +30,7 @@ class _GenreHubCard {
 }
 
 const List<_GenreHubCard> _kGenreHubs = [
-  _GenreHubCard('Хип-хоп', 'Биты и флоу', 'Хип-хоп', '', ['Скриптонит', 'Macan', 'Friendly Thug 52 NGG', 'Kendrick Lamar'], [0xFF202A18, 0xFF101311], 0xFFC8FF2E),
+  _GenreHubCard('Хип-хоп', 'Биты и флоу', 'Хип-хоп', '', ['Скриптонит', 'Macan', 'Friendly Thug 52 NGG', 'Kendrick Lamar'], [0xFF202A18, 0xFF101311], 0xFFC4EF72),
   _GenreHubCard('R&B', 'Неон и соул', 'R&B', 'chill', ['The Weeknd', 'ANIKV', 'Frank Ocean', 'SZA'], [0xFF291A34, 0xFF110F18], 0xFFC084FC),
   _GenreHubCard('Андерграунд', 'Новая школа', 'Андерграунд', 'under', ['Kai Angel', '9mice', 'madk1d', 'Playboi Carti'], [0xFF311622, 0xFF120E12], 0xFFFF4D8D),
   _GenreHubCard('Электроника', 'Синт и бас', 'Электроника', 'energy', ['Daft Punk', 'Fred again', 'Justice', 'Disclosure'], [0xFF142736, 0xFF0E1318], 0xFF38BDF8),
@@ -68,6 +68,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _onQueryChanged(String val) {
     _debounce?.cancel();
+    ++_seq; // Invalidate in-flight requests immediately, including when clearing.
     final q = val.trim();
     if (q.isEmpty) {
       setState(() {
@@ -81,14 +82,20 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _runSearch(String q, {bool saveHistory = false}) async {
+    _debounce?.cancel();
     final mySeq = ++_seq;
+    if (!mounted) return;
+    setState(() => _searching = true);
     if (saveHistory) widget.appState.addSearchHistory(q);
-    final res = await widget.appState.api.smartSearch(q);
-    if (!mounted || mySeq != _seq) return;
-    setState(() {
-      _searching = false;
-      _result = res;
-    });
+    try {
+      final res = await widget.appState.api.smartSearch(q);
+      if (!mounted || mySeq != _seq) return;
+      setState(() { _searching = false; _result = res; });
+    } catch (_) {
+      if (!mounted || mySeq != _seq) return;
+      setState(() { _searching = false; _result = const KodaSearchResult(); });
+      widget.appState.showStatus('Поиск недоступен. Попробуйте ещё раз.');
+    }
   }
 
   void _openGenreCollection(BuildContext context, _GenreHubCard hub) {
@@ -130,7 +137,7 @@ class _SearchScreenState extends State<SearchScreen> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-            child: Text('Поиск', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.6, color: p.text)),
+            child: Text('Поиск', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: p.text)),
           ),
         ),
         SliverToBoxAdapter(
@@ -158,7 +165,9 @@ class _SearchScreenState extends State<SearchScreen> {
                       textInputAction: TextInputAction.search,
                       style: TextStyle(fontSize: 15, color: p.text),
                       decoration: InputDecoration(
-                        hintText: 'Треки, артисты, альбомы...',
+                        hintText: 'Треки, артисты, альбомы',
+                        filled: false,
+                        contentPadding: EdgeInsets.zero,
                         hintStyle: TextStyle(color: p.text3),
                         border: InputBorder.none,
                         isDense: true,
@@ -354,7 +363,7 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 175),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             sliver: SliverGrid(
               delegate: SliverChildBuilderDelegate(
                 (context, idx) {
@@ -589,7 +598,7 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 175),
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (_, idx) => KodaTrackTile(
@@ -605,7 +614,7 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             ),
           ] else
-            const SliverToBoxAdapter(child: SizedBox(height: 175)),
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
         ],
       ],
     );

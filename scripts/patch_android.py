@@ -135,3 +135,11 @@ assert any(a.get(android_ns + "name") == "com.ryanheise.audioservice.AudioServic
 assert any("com.koda.player" in Path(g).read_text(encoding="utf-8")
            for g in ("android/app/build.gradle.kts", "android/app/build.gradle")
            if Path(g).exists()), "KODA application ID missing"
+
+# Legacy plugins still need the old Android DSL and Kotlin Gradle plugin on AGP 9.
+props = Path("android/gradle.properties")
+text = props.read_text(encoding="utf-8") if props.exists() else ""
+for key in ("android.builtInKotlin", "android.newDsl"):
+    text = re.sub(r"(?m)^\s*" + re.escape(key) + r"\s*=.*$", "", text)
+    text += "\n" + key + "=false\n"
+props.write_text(text, encoding="utf-8")

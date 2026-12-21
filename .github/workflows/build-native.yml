@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Версия релиза (например: v2.4.1)"
+        description: "Версия релиза (например: v2.5.0)"
         required: true
-        default: "v2.4.1"
+        default: "v2.5.0"
       platform:
         description: "Платформа сборки (all / ios / android / windows)"
         required: true
@@ -35,6 +35,7 @@ jobs:
     name: iPhone / iPad (.ipa)
     if: ${{ inputs.platform == 'ios' || inputs.platform == 'all' || inputs.platform == '' }}
     runs-on: ${{ inputs.ios_runner || 'macos-15-intel' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -44,23 +45,44 @@ jobs:
           cache: true
 
       - name: Generate iOS platform shell & apply audio config
+        shell: bash
         run: |
+          set -o pipefail
+          exec > >(tee ios-setup.log) 2>&1
+          flutter --version
+          xcodebuild -version
           flutter create --org com.koda --project-name koda_native --platforms=ios --no-pub .
           python3 scripts/patch_ios.py
           flutter pub get
           dart run flutter_launcher_icons -f icons_ios.yaml
 
       - name: Analyze & Unit Tests
+        shell: bash
         run: |
-          flutter analyze --no-fatal-infos --no-fatal-warnings
-          flutter test
+          set -o pipefail
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee ios-checks.log
+          flutter test 2>&1 | tee -a ios-checks.log
 
       - name: Build unsigned iOS IPA
+        shell: bash
         run: |
-          flutter build ios --release --no-codesign
+          set -o pipefail
+          flutter build ios --release --no-codesign --verbose 2>&1 | tee ios-build.log
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
           zip -qr KODA-Native-iOS.ipa Payload
+
+      - name: Upload iOS diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-build-diagnostics
+          path: |
+            ios-setup.log
+            ios-checks.log
+            ios-build.log
+            pubspec.lock
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
@@ -71,6 +93,7 @@ jobs:
     name: Android (.apk)
     if: ${{ inputs.platform == 'android' || inputs.platform == 'all' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -84,16 +107,23 @@ jobs:
           cache: true
 
       - name: Generate Android platform shell & apply AudioService config
+        shell: bash
         run: |
+          set -o pipefail
+          exec > >(tee android-setup.log) 2>&1
+          flutter --version
+          java -version
           flutter create --org com.koda --project-name koda_native --platforms=android --android-language java --no-pub .
           python3 scripts/patch_android.py
           flutter pub get
           dart run flutter_launcher_icons -f icons_android.yaml
 
       - name: Analyze & Unit Tests
+        shell: bash
         run: |
-          flutter analyze --no-fatal-infos --no-fatal-warnings
-          flutter test
+          set -o pipefail
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee android-checks.log
+          flutter test 2>&1 | tee -a android-checks.log
 
       - name: Build Android Release APK
         run: |
@@ -101,7 +131,7 @@ jobs:
           flutter --version | tee android-toolchain.log
           java -version 2>&1 | tee -a android-toolchain.log
           (cd android && ./gradlew --version) 2>&1 | tee -a android-toolchain.log
-          flutter build apk --release --no-shrink --verbose 2>&1 | tee android-build.log
+          flutter build apk --release --verbose 2>&1 | tee android-build.log
           cp build/app/outputs/flutter-apk/app-release.apk KODA-Native-Android.apk
 
       - name: Show Android failure details
@@ -120,6 +150,8 @@ jobs:
           name: Android-build-diagnostics
           path: |
             android-build.log
+            android-setup.log
+            android-checks.log
             android-toolchain.log
             pubspec.lock
           if-no-files-found: ignore
@@ -181,11 +213,11 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.release_tag || 'v2.4.1' }}
+          TAG: ${{ inputs.release_tag || 'v2.5.0' }}
         run: |
           ls -la dist/
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "KODA Native $TAG" --notes "KODA Native $TAG: Обновлённый интерфейс, AirPlay, KODA Connect LAN beta, редактируемая очередь, таймер сна и улучшения стабильности плеера."
+            gh release create "$TAG" dist/* --title "KODA Native $TAG" --notes "KODA Native $TAG: KODA Signal, обновлённый интерфейс, AirPlay, KODA Connect LAN beta и диагностика сборки. iOS IPA без подписи."
           fi

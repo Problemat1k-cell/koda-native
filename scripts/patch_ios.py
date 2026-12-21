@@ -243,3 +243,7 @@ if os.path.exists(launch_sb):
     )
     open(launch_sb, "w", encoding="utf-8").write(sb)
     print("Patched LaunchScreen.storyboard -> pure OLED black")
+
+if os.path.exists(appdel_path):
+    check = open(appdel_path, encoding="utf-8").read()
+    assert "KodaFxPlugin.register(with:" in check, "Flutter iOS template registration changed; native bridge not attached"

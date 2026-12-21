@@ -248,9 +248,9 @@ class KodaTrackTile extends StatelessWidget {
 
     return Material(
       color: isCurrent ? p.lime.withValues(alpha: p.isLight ? 0.10 : 0.08) : Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(8),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(8),
         onTap: onTap,
         onLongPress: () => showModalBottomSheet<void>(
           context: context,
@@ -263,7 +263,7 @@ class KodaTrackTile extends StatelessWidget {
           ])),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           child: Row(
             children: [
               if (rankNumber != null)
@@ -286,7 +286,7 @@ class KodaTrackTile extends StatelessWidget {
                   TrackCoverArt(
                     url: track.cover,
                     size: 48,
-                    radius: 10,
+                    radius: 6,
                     fallbackArtist: track.primaryArtist,
                     fallbackTitle: track.title,
                   ),
@@ -296,7 +296,7 @@ class KodaTrackTile extends StatelessWidget {
                       height: 48,
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.56),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(6),
                       ),
                       child: Center(
                         child: MiniAcousticBars(playing: appState.isPlaying, color: KodaColors.lime, height: 15),
@@ -330,7 +330,7 @@ class KodaTrackTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (track.duration > 0)
+              if (track.duration > 0 && MediaQuery.sizeOf(context).width >= 420)
                 Padding(
                   padding: const EdgeInsets.only(right: 2),
                   child: Text(

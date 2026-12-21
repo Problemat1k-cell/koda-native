@@ -415,32 +415,32 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                       onVerticalDragEnd: _onDragEnd,
                                       child: Center(
                                         child: AnimatedScale(
-                                          scale: widget.appState.isPlaying ? 1.0 : 0.96,
+                                          scale: 1.0,
                                           duration: const Duration(milliseconds: 280),
                                           curve: Curves.easeOutCubic,
                                           child: ConstrainedBox(
-                                            constraints: const BoxConstraints(maxWidth: 420, maxHeight: 420),
+                                            constraints: BoxConstraints(maxWidth: (screenH * 0.43).clamp(150.0, 420.0).toDouble(), maxHeight: (screenH * 0.43).clamp(150.0, 420.0).toDouble()),
                                             child: AspectRatio(
                                               aspectRatio: 1,
                                               child: Container(
                                                 decoration: BoxDecoration(
-                                                  borderRadius: BorderRadius.circular(24),
+                                                  borderRadius: BorderRadius.circular(12),
                                                   boxShadow: [
                                                     BoxShadow(
-                                                      color: Colors.black.withValues(alpha: widget.appState.isPlaying ? 0.72 : 0.45),
-                                                      blurRadius: widget.appState.isPlaying ? 44 : 22,
+                                                      color: Colors.black.withValues(alpha: 0.28),
+                                                      blurRadius: 22,
                                                       offset: const Offset(0, 18),
                                                     ),
                                                   ],
                                                 ),
-                                                child: TrackCoverArt(url: track.cover, size: 420, radius: 24, fallbackArtist: track.primaryArtist, fallbackTitle: track.title),
+                                                child: TrackCoverArt(url: track.cover, size: 420, radius: 12, fallbackArtist: track.primaryArtist, fallbackTitle: track.title),
                                               ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(height: 24),
+                                    const SizedBox(height: 18),
 
                                     // Title + Clickable Artists + Like
                                     Row(
@@ -454,7 +454,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
-                                                  fontSize: 25,
+                                                  fontSize: 23,
                                                   fontWeight: FontWeight.w800,
                                                   letterSpacing: -0.4,
                                                 ),
@@ -561,7 +561,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                             width: 68,
                                             height: 68,
                                             decoration: const BoxDecoration(
-                                              color: KodaColors.lime,
+                                              color: Colors.white,
                                               shape: BoxShape.circle,
                                             ),
                                             child: Center(
@@ -604,9 +604,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                     Container(
                                       padding: const EdgeInsets.all(5),
                                       decoration: BoxDecoration(
-                                        color: Colors.white.withValues(alpha: 0.06),
-                                        borderRadius: BorderRadius.circular(20),
-                                        border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+                                        color: Colors.transparent,
+                                        borderRadius: BorderRadius.circular(12),
                                       ),
                                       child: Row(
                                         children: [
@@ -648,7 +647,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
 
                                     const SizedBox(height: 12),
                                     Row(children: [
-                                      Expanded(child: OutlinedButton.icon(onPressed: () => openKodaConnect(context, widget.appState), icon: const Icon(Icons.devices_rounded, size: 20), label: const Text('Connect'))),
+                                      Expanded(child: OutlinedButton.icon(onPressed: () => openKodaConnect(context, widget.appState), icon: const Icon(Icons.devices_rounded, size: 20), label: const Text('Устройства'))),
                                       const SizedBox(width: 8),
                                       Expanded(child: OutlinedButton.icon(onPressed: () => _openSleepSheet(context), icon: Icon(Icons.bedtime_outlined, size: 20, color: widget.appState.sleepAtEnd || widget.appState.sleepMinutes > 0 ? KodaColors.lime : null), label: Text(widget.appState.sleepAtEnd ? 'До конца' : widget.appState.sleepMinutes > 0 ? '${widget.appState.sleepMinutes} мин' : 'Таймер'))),
                                     ]),

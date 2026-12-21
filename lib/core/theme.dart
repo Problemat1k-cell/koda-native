@@ -34,36 +34,36 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
   });
 
   static const KodaPalette dark = KodaPalette(
-    bg: Color(0xFF000000),
-    surface: Color(0xFF111114),
-    surface2: Color(0xFF1B1B20),
-    surface3: Color(0xFF27272D),
-    lime: Color(0xFFC8FF2E),
+    bg: Color(0xFF10110F),
+    surface: Color(0xFF191B18),
+    surface2: Color(0xFF242622),
+    surface3: Color(0xFF30332D),
+    lime: Color(0xFFC4EF72),
     danger: Color(0xFFFF453A),
     text: Color(0xFFFFFFFF),
-    text2: Color(0xBDEBEBF5),
-    text3: Color(0x99EBEBF5),
+    text2: Color(0xFFC0C3BC),
+    text3: Color(0xFF93998D),
     border: Color(0x14FFFFFF),
     borderHi: Color(0x28FFFFFF),
-    glass: Color(0xDA15151A),
-    tabBar: Color(0xDE09090C),
+    glass: Color(0xF0191B18),
+    tabBar: Color(0xFF10110F),
     isLight: false,
   );
 
   static const KodaPalette midnight = KodaPalette(
-    bg: Color(0xFF050812),
-    surface: Color(0xFF0D1323),
-    surface2: Color(0xFF151E35),
-    surface3: Color(0xFF1F2B47),
-    lime: Color(0xFFC8FF2E),
+    bg: Color(0xFF101418),
+    surface: Color(0xFF191E23),
+    surface2: Color(0xFF222931),
+    surface3: Color(0xFF303A43),
+    lime: Color(0xFFC4EF72),
     danger: Color(0xFFFF453A),
     text: Color(0xFFFFFFFF),
-    text2: Color(0xADE8EEFF),
-    text3: Color(0x66C7D6FF),
-    border: Color(0x1C8CAFFF),
-    borderHi: Color(0x338CAFFF),
-    glass: Color(0xDC0D1324),
-    tabBar: Color(0xE0070B17),
+    text2: Color(0xFFC1CAD2),
+    text3: Color(0xFF919DA7),
+    border: Color(0x16FFFFFF),
+    borderHi: Color(0x24FFFFFF),
+    glass: Color(0xF0191E23),
+    tabBar: Color(0xFF101418),
     isLight: false,
   );
 
@@ -75,8 +75,8 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
     lime: Color(0xFF4B9800),
     danger: Color(0xFFE53935),
     text: Color(0xFF0E1015),
-    text2: Color(0x9E0E1015),
-    text3: Color(0x990E1015),
+    text2: Color(0xFF535A53),
+    text3: Color(0xFF626962),
     border: Color(0x140E1015),
     borderHi: Color(0x260E1015),
     glass: Color(0xE8FFFFFF),
@@ -146,15 +146,15 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
 }
 
 class KodaColors {
-  static const Color bg = Color(0xFF000000);
-  static const Color surface = Color(0xFF111114);
-  static const Color surface2 = Color(0xFF1B1B20);
-  static const Color surface3 = Color(0xFF27272D);
-  static const Color lime = Color(0xFFC8FF2E);
+  static const Color bg = Color(0xFF10110F);
+  static const Color surface = Color(0xFF191B18);
+  static const Color surface2 = Color(0xFF242622);
+  static const Color surface3 = Color(0xFF30332D);
+  static const Color lime = Color(0xFFC4EF72);
   static const Color danger = Color(0xFFFF453A);
   static const Color text = Color(0xFFFFFFFF);
-  static const Color text2 = Color(0xBDEBEBF5);
-  static const Color text3 = Color(0x99EBEBF5);
+  static const Color text2 = Color(0xFFC0C3BC);
+  static const Color text3 = Color(0xFF93998D);
   static const Color border = Color(0x14FFFFFF);
   static const Color borderHi = Color(0x28FFFFFF);
 }
@@ -215,7 +215,7 @@ ThemeData buildKodaTheme(KodaPalette p) {
           )
         : ColorScheme.dark(
             primary: p.lime,
-            onPrimary: const Color(0xFF000000),
+            onPrimary: const Color(0xFF10110F),
             secondary: p.lime,
             surface: p.surface,
             onSurface: p.text,
@@ -233,6 +233,18 @@ ThemeData buildKodaTheme(KodaPalette p) {
       elevation: 0,
       scrolledUnderElevation: 0,
     ),
+    textTheme: const TextTheme(
+      headlineLarge: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: -0.8),
+      headlineMedium: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -0.5),
+      titleLarge: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+      bodyMedium: TextStyle(fontSize: 14, height: 1.35, letterSpacing: 0),
+      labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0),
+    ).apply(bodyColor: p.text, displayColor: p.text),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+      minimumSize: const Size(0, 46),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+    )),
     splashColor: p.lime.withValues(alpha: 0.08),
     highlightColor: p.text.withValues(alpha: 0.05),
     sliderTheme: SliderThemeData(

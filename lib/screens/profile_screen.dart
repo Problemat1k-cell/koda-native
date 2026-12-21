@@ -46,11 +46,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _submitCode() async {
+    if (_submitting) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(_codeCtrl.text.trim())) {
+      setState(() => _error = 'Введите 6 цифр из Telegram');
+      return;
+    }
     setState(() {
       _submitting = true;
       _error = null;
     });
-    final err = await widget.appState.loginWithCode(_codeCtrl.text);
+    final err = await widget.appState.loginWithCode(_codeCtrl.text.trim());
     if (!mounted) return;
     setState(() {
       _submitting = false;
@@ -273,7 +278,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return ListView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 175),
+      padding: const EdgeInsets.only(bottom: 16),
       children: [
         if (app.isLoggedIn && prof != null) ...[
           // Full-Bleed Identity Banner + Overlapping Avatar
@@ -807,7 +812,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Профиль', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.6, color: p.text)),
+                Expanded(child: Text('Профиль', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, letterSpacing: -0.7, color: p.text))),
                 IconButton(
                   onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(appState: app))),
                   icon: KodaVectorIcon(KodaIconType.settings, size: 20, color: p.text),
@@ -827,10 +832,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Вход и синхронизация через Telegram', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.text)),
+                  Icon(CupertinoIcons.person_crop_circle, size: 44, color: p.lime),
+                  const SizedBox(height: 16),
+                  Text('Войдите в KODA', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -0.5, color: p.text)),
                   const SizedBox(height: 6),
                   Text(
-                    '1. Откройте бота @koda_music_app_bot\n2. Отправьте команду /login\n3. Введите полученный 6-значный код — лайки, плейлисты, друзья и профиль сразу синхронизируются.',
+                    'Сохраните свою музыку на всех устройствах. Откройте Telegram, отправьте боту /login и введите код.',
                     style: TextStyle(fontSize: 13, color: p.text2, height: 1.45),
                   ),
                   const SizedBox(height: 12),
@@ -844,13 +851,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       onPressed: () => launchUrl(Uri.parse('https://t.me/koda_music_app_bot'), mode: LaunchMode.externalApplication),
                       icon: Icon(CupertinoIcons.paperplane_fill, size: 16, color: p.lime),
-                      label: Text('Открыть @koda_music_app_bot', style: TextStyle(color: p.text)),
+                      label: Text('Открыть Telegram', style: TextStyle(color: p.text)),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _codeCtrl,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    autofillHints: const [AutofillHints.oneTimeCode],
                     maxLength: 6,
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 6, color: p.text),
@@ -881,7 +890,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       onPressed: _submitting ? null : _submitCode,
                       child: _submitting
                           ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.bg))
-                          : const Text('Войти и синхронизировать', style: TextStyle(fontWeight: FontWeight.w700)),
+                          : const Text('Войти', style: TextStyle(fontWeight: FontWeight.w700)),
                     ),
                   ),
                 ],

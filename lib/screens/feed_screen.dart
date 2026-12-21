@@ -7,6 +7,7 @@ import '../models/track.dart';
 import '../state/app_state.dart';
 import '../widgets/koda_icons.dart';
 import '../widgets/pulse_ribbon.dart';
+import '../widgets/signal_art.dart';
 import '../widgets/track_tile.dart';
 import 'artist_screen.dart';
 import 'playlist_screen.dart';
@@ -27,7 +28,8 @@ class FeedScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = KodaPalette.of(context);
     final mood = appState.currentMoodPreset;
-    final wavePlaying = appState.isPlaying && appState.playContext.startsWith('Моя волна');
+    final waveActive = appState.currentTrack != null && appState.playContext.startsWith('Моя волна');
+    final wavePlaying = appState.isPlaying && waveActive;
     final upcoming = appState.waveTracks.take(3).toList();
     final wf = appState.waveFilters;
     final activeTags = wf.activeTags;
@@ -41,14 +43,12 @@ class FeedScreen extends StatelessWidget {
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         slivers: [
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('ТВОЯ МУЗЫКА', style: TextStyle(color: p.lime, fontSize: 11, letterSpacing: 2, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 5),
-            Text('Слушай по-своему', style: TextStyle(color: p.text, fontSize: 30, letterSpacing: -1.2, fontWeight: FontWeight.w900)),
+            Text('Для вас', style: TextStyle(color: p.text, fontSize: 27, letterSpacing: -0.7, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
             Row(children: [
-              Expanded(child: _quickMix(p, Icons.favorite_rounded, 'Мне нравится', '${appState.likes.length} треков', () { if (appState.likes.isNotEmpty) appState.playTracks(appState.likes, 0, contextLabel: 'Мне нравится'); else appState.showStatus('Добавьте любимые треки'); })),
+              Expanded(child: _quickMix(p, Icons.favorite_rounded, 'Любимые', pluralTracksRu(appState.likes.length), () { if (appState.likes.isNotEmpty) appState.playTracks(appState.likes, 0, contextLabel: 'Мне нравится'); else appState.showStatus('Добавьте любимые треки'); })),
               const SizedBox(width: 8),
-              Expanded(child: _quickMix(p, Icons.download_done_rounded, 'Офлайн', '${appState.offline.records.length} треков', () { final tracks = appState.offline.records.map((r) => r.track).toList(); if (tracks.isNotEmpty) appState.playTracks(tracks, 0, contextLabel: 'Офлайн'); else appState.showStatus('Пока нет загрузок'); })),
+              Expanded(child: _quickMix(p, Icons.download_done_rounded, 'Офлайн', pluralTracksRu(appState.offline.records.length), () { final tracks = appState.offline.records.map((r) => r.track).toList(); if (tracks.isNotEmpty) appState.playTracks(tracks, 0, contextLabel: 'Офлайн'); else appState.showStatus('Пока нет загрузок'); })),
             ]),
           ]))),
           // ==================== SIGNATURE KODA PULSE HERO CARD (UNIQUE KODA IDENTITY!) ====================
@@ -61,19 +61,17 @@ class FeedScreen extends StatelessWidget {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: p.isLight
-                        ? [const Color(0xFFFFFFFF), const Color(0xFFF0F2F6)]
-                        : [const Color(0xFF191B22), p.surface],
+                    colors: [p.surface, p.surface],
                   ),
-                  borderRadius: BorderRadius.circular(26),
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: wavePlaying ? p.lime.withValues(alpha: 0.36) : p.borderHi,
+                    color: p.border,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: p.isLight ? 0.08 : 0.45),
-                      blurRadius: 26,
-                      offset: const Offset(0, 12),
+                      color: Colors.black.withValues(alpha: 0.05),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
                     ),
                   ],
                 ),
@@ -97,7 +95,7 @@ class FeedScreen extends StatelessWidget {
                               const SizedBox(width: 7),
                               Flexible(
                                 child: Text(
-                                  'МОЯ ВОЛНА',
+                                  'KODA SIGNAL',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -150,20 +148,15 @@ class FeedScreen extends StatelessWidget {
                     const SizedBox(height: 6),
 
                     // Truly infinite Ticker-driven KODA Sonic Field (ZERO loop seam!)
-                    KodaLiquidAurora(
-                      playing: wavePlaying,
-                      mood: wf.mood,
-                      bpm: wf.bpm,
-                      discovery: wf.discovery,
-                    ),
+                    KodaSignalArt(mood: wf.mood),
 
                     const SizedBox(height: 4),
 
                     Text(
                       'Моя волна',
                       style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 25,
+                        fontWeight: FontWeight.w700,
                         letterSpacing: -0.6,
                         color: p.text,
                       ),
@@ -225,7 +218,7 @@ class FeedScreen extends StatelessWidget {
                         KodaTapScale(
                           scale: 0.90,
                           onTap: () {
-                            if (wavePlaying) {
+                            if (waveActive) {
                               appState.togglePlayPause();
                             } else if (appState.waveTracks.isNotEmpty) {
                               appState.playTracks(
@@ -265,7 +258,7 @@ class FeedScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                wavePlaying ? 'Волна играет' : 'Слушать волну',
+                                wavePlaying ? 'Пауза' : waveActive ? 'Продолжить' : 'Слушать волну',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: p.text),
@@ -671,7 +664,7 @@ class FeedScreen extends StatelessWidget {
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 175),
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (_, idx) {
@@ -696,8 +689,8 @@ class FeedScreen extends StatelessWidget {
   }
 
   Widget _quickMix(KodaPalette p, IconData icon, String title, String subtitle, VoidCallback onTap) => KodaTapScale(onTap: onTap, child: Container(
-    padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(16), border: Border.all(color: p.border)), child: Row(children: [
-      Container(width: 38, height: 38, decoration: BoxDecoration(color: p.lime.withValues(alpha: .15), borderRadius: BorderRadius.circular(11)), child: Icon(icon, color: p.lime, size: 20)), const SizedBox(width: 9),
+    padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(10)), child: Row(children: [
+      Container(width: 30, height: 30, decoration: BoxDecoration(color: p.lime.withValues(alpha: .15), borderRadius: BorderRadius.circular(8)), child: Icon(icon, color: p.lime, size: 20)), const SizedBox(width: 9),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontWeight: FontWeight.w800, fontSize: 13)), Text(subtitle, style: TextStyle(color: p.text2, fontSize: 11))])),
     ]),
   ));

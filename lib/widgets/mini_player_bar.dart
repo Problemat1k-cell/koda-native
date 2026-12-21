@@ -48,27 +48,27 @@ class KodaMiniPlayerBar extends StatelessWidget {
         if ((d.primaryVelocity ?? 0) < -200) _openFullPlayer(context);
       },
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(12),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
           child: Container(
-            height: 64,
+            height: 62,
             decoration: BoxDecoration(
-              color: p.surface2,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: p.borderHi),
+              color: p.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: p.isLight ? 0.14 : 0.55),
-                  blurRadius: 24,
-                  offset: const Offset(0, 10),
+                  color: Colors.black.withValues(alpha: p.isLight ? 0.05 : 0.16),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
                 ),
               ],
             ),
             child: Stack(
               children: [
                 Positioned(
-                  top: 0,
+                  bottom: 0,
                   left: 0,
                   right: 0,
                   child: ValueListenableBuilder<Duration>(
@@ -80,7 +80,7 @@ class KodaMiniPlayerBar extends StatelessWidget {
                       final progress = (pos.inSeconds / durSec).clamp(0.0, 1.0);
                       return LinearProgressIndicator(
                         value: progress,
-                        minHeight: 2.2,
+                        minHeight: 2,
                         backgroundColor: p.text.withValues(alpha: 0.08),
                         valueColor: AlwaysStoppedAnimation<Color>(p.lime),
                       );
@@ -94,7 +94,7 @@ class KodaMiniPlayerBar extends StatelessWidget {
                       TrackCoverArt(
                         url: curTrack.cover,
                         size: 44,
-                        radius: 10,
+                        radius: 6,
                         fallbackArtist: curTrack.primaryArtist,
                         fallbackTitle: curTrack.title,
                       ),
@@ -135,7 +135,7 @@ class KodaMiniPlayerBar extends StatelessWidget {
                           width: 40,
                           height: 40,
                           decoration: BoxDecoration(
-                            color: p.lime,
+                            color: Colors.transparent,
                             shape: BoxShape.circle,
                           ),
                           child: Center(
@@ -143,12 +143,12 @@ class KodaMiniPlayerBar extends StatelessWidget {
                                 ? SizedBox(
                                     width: 16,
                                     height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: p.bg),
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: p.text),
                                   )
                                 : KodaVectorIcon(
                                     appState.isPlaying ? KodaIconType.pause : KodaIconType.play,
-                                    color: p.isLight ? Colors.white : Colors.black,
-                                    size: 18,
+                                    color: p.text,
+                                    size: 22,
                                   ),
                           ),
                         ),

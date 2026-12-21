@@ -119,17 +119,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 18, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Медиатека',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.6, color: p.text),
-                  ),
-                ),
-                const SizedBox(width: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Медиатека', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, letterSpacing: -0.7, color: p.text)),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
                 KodaTapScale(
                   onTap: () {
                     app.hapticLight();
@@ -150,12 +143,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       children: [
                         KodaVectorIcon(KodaIconType.importMusic, size: 14, color: p.lime),
                         const SizedBox(width: 5),
-                        Text('Перенос', style: TextStyle(color: p.text, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        Text('Импорт', style: TextStyle(color: p.text, fontSize: 12.5, fontWeight: FontWeight.w600)),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(width: 7),
                 KodaTapScale(
                   onTap: _openCreatePlaylistDialog,
                   child: Container(
@@ -175,8 +167,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 ),
-              ],
-            ),
+              ]),
+            ]),
           ),
         ),
 
@@ -200,19 +192,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 );
               },
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(14),
                 child: Container(
                   decoration: BoxDecoration(
                     color: p.surface,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: p.lime.withValues(alpha: 0.30)),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.border),
                   ),
                   child: Stack(
                     children: [
                       if (!p.isLight)
                         Positioned.fill(
                           child: Opacity(
-                            opacity: 0.42,
+                            opacity: 0.20,
                             child: Image.asset('assets/art/art_likes.jpg', fit: BoxFit.cover),
                           ),
                         ),
@@ -227,7 +219,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           height: 54,
                           decoration: BoxDecoration(
                             gradient: const LinearGradient(
-                              colors: [Color(0xFFC8FF2E), Color(0xFF5FA812)],
+                              colors: [Color(0xFFC4EF72), Color(0xFF5FA812)],
                             ),
                             borderRadius: BorderRadius.circular(15),
                           ),
@@ -289,7 +281,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 children: [
                                   KodaVectorIcon(KodaIconType.pulse, size: 14, color: p.lime),
                                   const SizedBox(width: 6),
-                                  Text('Волна по лайкам', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: p.text)),
+                                  Flexible(child: Text('Волна по лайкам', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: p.text))),
                                 ],
                               ),
                             ),
@@ -444,7 +436,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 175),
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (_, idx) => _playlistRow(p, app.communityPlaylists[idx], app),
@@ -453,7 +445,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
           ] else
-            const SliverToBoxAdapter(child: SizedBox(height: 175)),
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
         ] else if (_tab == 'artists')
           app.favoriteArtists.isEmpty
               ? SliverToBoxAdapter(
@@ -469,7 +461,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 )
               : SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 175),
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 16),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (_, idx) {
@@ -584,7 +576,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 175),
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
       sliver: SliverList(
         delegate: SliverChildBuilderDelegate(
           (_, idx) => KodaTrackTile(

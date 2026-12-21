@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../core/theme.dart';
@@ -40,6 +39,7 @@ class _ShellScreenState extends State<ShellScreen> {
       builder: (context, _) {
         final p = KodaPalette.of(context);
         final hasCur = app.currentTrack != null;
+        final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
         final avatarUrl = app.profile?.avatarUrl ?? '';
 
         return Scaffold(
@@ -50,7 +50,7 @@ class _ShellScreenState extends State<ShellScreen> {
                 top: 0,
                 left: 0,
                 right: 0,
-                height: 260,
+                height: 180,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -58,7 +58,7 @@ class _ShellScreenState extends State<ShellScreen> {
                         center: Alignment.topCenter,
                         radius: 1.1,
                         colors: [
-                          KodaColors.lime.withValues(alpha: 0.08),
+                          KodaColors.lime.withValues(alpha: 0.025),
                           Colors.transparent,
                         ],
                       ),
@@ -72,7 +72,7 @@ class _ShellScreenState extends State<ShellScreen> {
                   SafeArea(
                     bottom: false,
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(18, 4, 12, 4),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -86,8 +86,8 @@ class _ShellScreenState extends State<ShellScreen> {
                                   'KODA',
                                   style: TextStyle(
                                     fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.8,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.5,
                                     color: p.text,
                                   ),
                                 ),
@@ -145,16 +145,16 @@ class _ShellScreenState extends State<ShellScreen> {
                                   width: 34,
                                   height: 34,
                                   decoration: BoxDecoration(
-                                    color: KodaColors.surface2,
+                                    color: p.surface2,
                                     shape: BoxShape.circle,
                                     border: Border.all(
-                                      color: _tabIndex == 3 ? KodaColors.lime : KodaColors.border,
+                                      color: _tabIndex == 3 ? p.lime : p.border,
                                     ),
                                   ),
                                   child: ClipOval(
                                     child: avatarUrl.isNotEmpty
                                         ? KodaSmartImage(source: avatarUrl, fit: BoxFit.cover, memCacheWidth: 100)
-                                        : const Icon(CupertinoIcons.person_fill, size: 16, color: KodaColors.text2),
+                                        : Icon(CupertinoIcons.person_fill, size: 16, color: p.text2),
                                   ),
                                 ),
                               ),
@@ -169,11 +169,29 @@ class _ShellScreenState extends State<ShellScreen> {
                     child: IndexedStack(
                       index: _tabIndex,
                       children: [
-                        FeedScreen(appState: app),
-                        SearchScreen(appState: app),
-                        LibraryScreen(appState: app),
-                        ProfileScreen(appState: app, onJumpToTab: _setTab),
+                        TickerMode(enabled: _tabIndex == 0, child: FeedScreen(appState: app)),
+                        TickerMode(enabled: _tabIndex == 1, child: SearchScreen(appState: app)),
+                        TickerMode(enabled: _tabIndex == 2, child: LibraryScreen(appState: app)),
+                        TickerMode(enabled: _tabIndex == 3, child: ProfileScreen(appState: app, onJumpToTab: _setTab)),
                       ],
+                    ),
+                  ),
+                  if (hasCur && !keyboardOpen)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                      child: KodaMiniPlayerBar(appState: app),
+                    ),
+                  if (!keyboardOpen) SafeArea(
+                    top: false,
+                    child: Container(
+                      decoration: BoxDecoration(color: p.bg, border: Border(top: BorderSide(color: p.border))),
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(children: [
+                        _navItem(0, KodaIconType.pulse, 'Главная'),
+                        _navItem(1, KodaIconType.search, 'Поиск'),
+                        _navItem(2, KodaIconType.library, 'Медиатека'),
+                        _navItem(3, KodaIconType.profile, 'Профиль'),
+                      ]),
                     ),
                   ),
                 ],
@@ -204,43 +222,6 @@ class _ShellScreenState extends State<ShellScreen> {
                   ),
                 ),
 
-              if (hasCur)
-                Positioned(
-                  left: 14,
-                  right: 14,
-                  bottom: 72 + MediaQuery.of(context).padding.bottom,
-                  child: KodaMiniPlayerBar(appState: app),
-                ),
-
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: ClipRect(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                    child: Container(
-                      padding: EdgeInsets.only(
-                        top: 8,
-                        bottom: 8 + MediaQuery.of(context).padding.bottom,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.tabBar,
-                        border: Border(top: BorderSide(color: p.border)),
-                      ),
-                      child: Row(
-                        children: [
-                          _navItem(0, KodaIconType.pulse, 'Главная'),
-                          _navItem(1, KodaIconType.search, 'Поиск'),
-                          _navItem(2, KodaIconType.library, 'Медиатека'),
-                          _navItem(3, KodaIconType.profile, 'Профиль'),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
               if (_showSplash)
                 Positioned.fill(
                   child: KodaSplashOverlay(
@@ -267,15 +248,15 @@ class _ShellScreenState extends State<ShellScreen> {
           children: [
             KodaVectorIcon(
               icon,
-              size: 22,
+              size: 23,
               color: active ? KodaPalette.of(context).text : KodaPalette.of(context).text2,
               strokeWidth: active ? 2.1 : 1.75,
             ),
             const SizedBox(height: 4),
             Text(
-              label,
+              label, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: 10.5, letterSpacing: 0,
                 fontWeight: FontWeight.w600,
                 color: active ? KodaPalette.of(context).text : KodaPalette.of(context).text2,
               ),
