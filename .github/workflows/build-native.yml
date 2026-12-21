@@ -189,8 +189,17 @@ jobs:
       - name: Build Windows Release
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           flutter build windows --release
-          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "KODA-Native-Windows.zip" -Force
+          $exe = Get-ChildItem -Path "build/windows" -Recurse -Filter "koda_native.exe" -File | Select-Object -First 1
+          if ($null -eq $exe) {
+            Write-Host "Windows build output was not found"
+            Get-ChildItem -Path "build/windows" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
+            throw "koda_native.exe was not produced"
+          }
+          $releaseDir = $exe.Directory.FullName
+          Write-Host "Archiving Windows release from $releaseDir"
+          Compress-Archive -Path (Join-Path $releaseDir "*") -DestinationPath "KODA-Native-Windows.zip" -Force
 
       - uses: actions/upload-artifact@v4
         with:

@@ -5,6 +5,7 @@ import '../core/theme.dart';
 import '../screens/full_player_screen.dart';
 import '../state/app_state.dart';
 import 'koda_icons.dart';
+import 'pulse_ribbon.dart';
 import 'track_tile.dart';
 
 class KodaMiniPlayerBar extends StatelessWidget {
