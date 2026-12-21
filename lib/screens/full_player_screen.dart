@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../models/track.dart';
 import '../state/app_state.dart';
 import '../widgets/koda_icons.dart';
+import '../widgets/pulse_ribbon.dart';
 import '../widgets/track_tile.dart';
 import 'artist_screen.dart';
 import 'lyrics_screen.dart';
@@ -577,11 +578,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                             ),
                                             child: Center(
                                               child: widget.appState.loadingTrack
-                                                  ? const SizedBox(
-                                                      width: 24,
-                                                      height: 24,
-                                                      child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.black),
-                                                    )
+                                                  ? const MiniAcousticBars(playing: true, color: Colors.black, height: 18)
                                                   : KodaVectorIcon(
                                                       widget.appState.isPlaying ? KodaIconType.pause : KodaIconType.play,
                                                       size: 28,

@@ -144,11 +144,7 @@ class KodaMiniPlayerBar extends StatelessWidget {
                           ),
                           child: Center(
                             child: appState.loadingTrack
-                                ? SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: p.text),
-                                  )
+                                ? MiniAcousticBars(playing: true, color: p.bg, height: 15)
                                 : KodaVectorIcon(
                                     appState.isPlaying ? KodaIconType.pause : KodaIconType.play,
                                     color: p.bg,

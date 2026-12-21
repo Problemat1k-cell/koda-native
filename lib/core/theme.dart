@@ -34,36 +34,36 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
   });
 
   static const KodaPalette dark = KodaPalette(
-    bg: Color(0xFF0A0D11),
-    surface: Color(0xFF12171E),
-    surface2: Color(0xFF1B232D),
-    surface3: Color(0xFF29333E),
-    lime: Color(0xFFBDF36A),
+    bg: Color(0xFF08090C),
+    surface: Color(0xFF12141A),
+    surface2: Color(0xFF1A1D26),
+    surface3: Color(0xFF2A2E3A),
+    lime: Color(0xFFB8F25D),
     danger: Color(0xFFFF453A),
     text: Color(0xFFFFFFFF),
-    text2: Color(0xFFB7C0C9),
-    text3: Color(0xFF84909B),
-    border: Color(0x14FFFFFF),
-    borderHi: Color(0x28FFFFFF),
-    glass: Color(0xF012171E),
-    tabBar: Color(0xFF0A0D11),
+    text2: Color(0x8AFFFFFF),
+    text3: Color(0x59FFFFFF),
+    border: Color(0x0FFFFFFF),
+    borderHi: Color(0x1AFFFFFF),
+    glass: Color(0xE812141A),
+    tabBar: Color(0xF208090C),
     isLight: false,
   );
 
   static const KodaPalette midnight = KodaPalette(
-    bg: Color(0xFF080C14),
-    surface: Color(0xFF111827),
-    surface2: Color(0xFF1C2739),
-    surface3: Color(0xFF2C3B50),
-    lime: Color(0xFFBDF36A),
+    bg: Color(0xFF08090C),
+    surface: Color(0xFF12141A),
+    surface2: Color(0xFF1A1D26),
+    surface3: Color(0xFF2A2E3A),
+    lime: Color(0xFFB8F25D),
     danger: Color(0xFFFF453A),
     text: Color(0xFFFFFFFF),
-    text2: Color(0xFFB8C5D4),
-    text3: Color(0xFF8797AA),
-    border: Color(0x16FFFFFF),
-    borderHi: Color(0x24FFFFFF),
-    glass: Color(0xF0111827),
-    tabBar: Color(0xFF080C14),
+    text2: Color(0x8AFFFFFF),
+    text3: Color(0x59FFFFFF),
+    border: Color(0x10FFFFFF),
+    borderHi: Color(0x1AFFFFFF),
+    glass: Color(0xE812141A),
+    tabBar: Color(0xF208090C),
     isLight: false,
   );
 
@@ -146,17 +146,17 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
 }
 
 class KodaColors {
-  static const Color bg = Color(0xFF0A0D11);
-  static const Color surface = Color(0xFF12171E);
-  static const Color surface2 = Color(0xFF1B232D);
-  static const Color surface3 = Color(0xFF29333E);
-  static const Color lime = Color(0xFFBDF36A);
+  static const Color bg = Color(0xFF08090C);
+  static const Color surface = Color(0xFF12141A);
+  static const Color surface2 = Color(0xFF1A1D26);
+  static const Color surface3 = Color(0xFF2A2E3A);
+  static const Color lime = Color(0xFFB8F25D);
   static const Color danger = Color(0xFFFF453A);
   static const Color text = Color(0xFFFFFFFF);
-  static const Color text2 = Color(0xFFB7C0C9);
-  static const Color text3 = Color(0xFF84909B);
-  static const Color border = Color(0x14FFFFFF);
-  static const Color borderHi = Color(0x28FFFFFF);
+  static const Color text2 = Color(0x8AFFFFFF);
+  static const Color text3 = Color(0x59FFFFFF);
+  static const Color border = Color(0x0FFFFFFF);
+  static const Color borderHi = Color(0x1AFFFFFF);
 }
 
 class BannerThemePreset {

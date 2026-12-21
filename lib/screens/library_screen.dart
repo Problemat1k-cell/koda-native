@@ -197,19 +197,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 borderRadius: BorderRadius.circular(14),
                 child: Container(
                   decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: p.border),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF3B2855), Color(0xFF1B1429)],
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: Colors.white.withValues(alpha: .08)),
+                    boxShadow: [
+                      BoxShadow(color: const Color(0xFF8A5BD3).withValues(alpha: .12), blurRadius: 28, offset: const Offset(0, 12)),
+                    ],
                   ),
                   child: Stack(
                     children: [
-                      if (!p.isLight)
-                        Positioned.fill(
-                          child: Opacity(
-                            opacity: 0.20,
-                            child: Image.asset('assets/art/art_likes.jpg', fit: BoxFit.cover),
-                          ),
-                        ),
                       Padding(
                         padding: const EdgeInsets.all(15),
                         child: Column(
@@ -221,7 +221,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           height: 54,
                           decoration: BoxDecoration(
                             gradient: const LinearGradient(
-                              colors: [Color(0xFFC4EF72), Color(0xFF5FA812)],
+                              colors: [Color(0xFFB78AFF), Color(0xFF6D3BB5)],
                             ),
                             borderRadius: BorderRadius.circular(15),
                           ),
@@ -551,16 +551,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
         widget.appState.hapticSelection();
         setState(() => _tab = id);
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.fromLTRB(2, 8, 2, 7),
         decoration: BoxDecoration(
-          color: active ? p.text : p.surface2,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: active ? p.text : p.border),
+          border: Border(bottom: BorderSide(color: active ? p.lime : Colors.transparent, width: 2)),
         ),
         child: Text(
           label,
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: active ? p.bg : p.text2),
+          style: TextStyle(fontSize: 12.5, fontWeight: active ? FontWeight.w700 : FontWeight.w600, color: active ? p.text : p.text2),
         ),
       ),
     );

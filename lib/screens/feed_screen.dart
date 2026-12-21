@@ -133,10 +133,10 @@ class FeedScreen extends StatelessWidget {
 
   Widget _mixRail(BuildContext context, KodaPalette p) {
     const mixes = [
-      ('Ночной вайб', 'Мягкий бас', 'night', 'assets/art/col_night.jpg'),
-      ('Фонк на максимум', 'Громче и быстрее', 'phonk', 'assets/art/gen_phonk.jpg'),
-      ('В дорогу', 'Ритм без пауз', 'drive', 'assets/art/col_drive.jpg'),
-      ('Спокойный вечер', 'Без суеты', 'chill', 'assets/art/col_focus.jpg'),
+      ('Ночной вайб', 'Мягкий бас', 'night', 'assets/art/col_focus.jpg'),
+      ('Фонк на максимум', 'Громче и быстрее', 'phonk', 'assets/art/gen_alt.jpg'),
+      ('В дорогу', 'Ритм без пауз', 'drive', 'assets/art/col_under.jpg'),
+      ('Спокойный вечер', 'Без суеты', 'chill', 'assets/art/gen_hiphop.jpg'),
     ];
     return Padding(
       padding: const EdgeInsets.only(top: 14),
@@ -144,7 +144,7 @@ class FeedScreen extends StatelessWidget {
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Text('Быстрые миксы', style: TextStyle(color: p.text, fontSize: 19, fontWeight: FontWeight.w800))),
         const SizedBox(height: 10),
         SizedBox(
-          height: 112,
+          height: 104,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -161,7 +161,7 @@ class FeedScreen extends StatelessWidget {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(19),
                   child: SizedBox(
-                    width: 174,
+                    width: 160,
                     child: Stack(fit: StackFit.expand, children: [
                       Image.asset(mix.$4, fit: BoxFit.cover),
                       DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.black.withValues(alpha: .05), Colors.black.withValues(alpha: .84)]))),

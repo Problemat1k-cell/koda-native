@@ -271,13 +271,7 @@ class _ShellScreenState extends State<ShellScreen> {
           curve: Curves.easeOutCubic,
           margin: const EdgeInsets.symmetric(horizontal: 2),
           padding: const EdgeInsets.symmetric(vertical: 7),
-          decoration: BoxDecoration(
-            color: active ? KodaPalette.of(context).lime.withValues(alpha: .16) : Colors.transparent,
-            borderRadius: BorderRadius.circular(19),
-            border: Border.all(
-              color: active ? KodaPalette.of(context).lime.withValues(alpha: .26) : Colors.transparent,
-            ),
-          ),
+          decoration: const BoxDecoration(),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -288,6 +282,16 @@ class _ShellScreenState extends State<ShellScreen> {
                 strokeWidth: active ? 2.1 : 1.75,
               ),
               const SizedBox(height: 3),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                width: active ? 4 : 0,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: KodaPalette.of(context).lime,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(height: 2),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(

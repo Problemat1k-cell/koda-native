@@ -56,7 +56,7 @@ class SettingsScreen extends StatelessWidget {
               _card(
                 p: p,
                 label: 'ЗВУК И ПОТОК',
-                badge: 'KODA NATIVE 2.6',
+                badge: 'KODA 3.0',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -87,32 +87,19 @@ class SettingsScreen extends StatelessWidget {
                     Text('Эквалайзер (EQ)', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: p.text)),
                     const SizedBox(height: 10),
                     Container(
-                      height: 56,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      height: 86,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
-                        color: p.isLight ? p.surface2 : const Color(0xFF0A0A0D),
-                        borderRadius: BorderRadius.circular(14),
+                        color: p.surface2,
+                        borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: p.border),
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: eq.bands.map((b) {
-                          return AnimatedContainer(
-                            duration: const Duration(milliseconds: 240),
-                            curve: Curves.easeOutCubic,
-                            width: 24,
-                            height: (b * 34).clamp(8.0, 34.0),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [p.lime, p.lime.withValues(alpha: 0.25)],
-                              ),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          );
-                        }).toList(),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: CustomPaint(
+                          painter: _EqCurvePainter(eq.bands, p.lime, p.text.withValues(alpha: .08)),
+                          child: const SizedBox.expand(),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -126,16 +113,16 @@ class SettingsScreen extends StatelessWidget {
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
                             decoration: BoxDecoration(
-                              color: active ? p.text : p.surface2,
+                              color: active ? p.surface3 : p.surface2,
                               borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: active ? p.text : p.border),
+                              border: Border.all(color: active ? p.text.withValues(alpha: .14) : p.border),
                             ),
                             child: Text(
                               pr.name,
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: active ? p.bg : p.text2,
+                                color: active ? p.text : p.text2,
                               ),
                             ),
                           ),
@@ -277,7 +264,6 @@ class SettingsScreen extends StatelessWidget {
                 p: p,
                 label: 'ОФЛАЙН И АВТОСКАЧИВАНИЕ',
                 accentLabel: true,
-                badge: formatStorageLimitRu(s.offlineLimitGb),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -316,16 +302,16 @@ class SettingsScreen extends StatelessWidget {
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
                             decoration: BoxDecoration(
-                              color: active ? p.text : p.surface2,
+                              color: active ? p.surface3 : p.surface2,
                               borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: active ? p.text : p.border),
+                              border: Border.all(color: active ? p.text.withValues(alpha: .14) : p.border),
                             ),
                             child: Text(
                               formatStorageLimitRu(lim),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: active ? p.bg : p.text2,
+                                color: active ? p.text : p.text2,
                               ),
                             ),
                           ),
@@ -398,16 +384,16 @@ class SettingsScreen extends StatelessWidget {
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
                             decoration: BoxDecoration(
-                              color: active ? p.text : p.surface2,
+                              color: active ? p.surface3 : p.surface2,
                               borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: active ? p.text : p.border),
+                              border: Border.all(color: active ? p.text.withValues(alpha: .14) : p.border),
                             ),
                             child: Text(
                               m == 0 ? 'Выкл' : '$m мин',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: active ? p.bg : p.text2,
+                                color: active ? p.text : p.text2,
                               ),
                             ),
                           ),
@@ -693,7 +679,7 @@ class SettingsScreen extends StatelessWidget {
                 height: 35,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: active ? p.lime : Colors.transparent,
+                  color: active ? const Color(0xFF2A2E3A) : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
                   boxShadow: active && p.isLight
                       ? [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 6)]
@@ -706,7 +692,7 @@ class SettingsScreen extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: active ? (p.isLight ? Colors.white : p.bg) : p.text2,
+                    color: active ? p.text : p.text2,
                   ),
                 ),
               ),
@@ -762,7 +748,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           Transform.scale(
-            scale: 0.85,
+            scale: 0.78,
             alignment: Alignment.centerRight,
             child: CupertinoSwitch(
               value: value,
@@ -873,4 +859,66 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+}
+
+class _EqCurvePainter extends CustomPainter {
+  final List<double> bands;
+  final Color accent;
+  final Color grid;
+
+  const _EqCurvePainter(this.bands, this.accent, this.grid);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = grid
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke;
+    for (var i = 1; i < 4; i++) {
+      final y = size.height * i / 4;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+    for (var i = 1; i < 5; i++) {
+      final x = size.width * i / 5;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+
+    final points = <Offset>[];
+    for (var i = 0; i < bands.length; i++) {
+      final x = bands.length == 1 ? size.width / 2 : size.width * i / (bands.length - 1);
+      final y = size.height * (1 - bands[i].clamp(0.08, 0.92));
+      points.add(Offset(x, y));
+    }
+    if (points.length < 2) return;
+
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (var i = 0; i < points.length - 1; i++) {
+      final current = points[i];
+      final next = points[i + 1];
+      final midX = (current.dx + next.dx) / 2;
+      path.cubicTo(midX, current.dy, midX, next.dy, next.dx, next.dy);
+    }
+    final glow = Paint()
+      ..color = accent.withValues(alpha: .18)
+      ..strokeWidth = 8
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
+    canvas.drawPath(path, glow);
+    final line = Paint()
+      ..color = accent
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(path, line);
+    final dot = Paint()..color = accent;
+    for (final point in points) {
+      canvas.drawCircle(point, 3.5, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EqCurvePainter oldDelegate) {
+    return oldDelegate.bands != bands || oldDelegate.accent != accent || oldDelegate.grid != grid;
+  }
 }
