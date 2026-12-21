@@ -1,0 +1,9 @@
+analyzer:
+  errors:
+    unused_import: warning
+    dead_code: info
+    deprecated_member_use: ignore
+linter:
+  rules:
+    avoid_print: false
+    prefer_const_constructors: false
