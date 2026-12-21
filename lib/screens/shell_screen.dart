@@ -288,12 +288,16 @@ class _ShellScreenState extends State<ShellScreen> {
                 strokeWidth: active ? 2.1 : 1.75,
               ),
               const SizedBox(height: 3),
-              Text(
-                label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5, letterSpacing: 0,
-                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                  color: active ? KodaPalette.of(context).text : KodaPalette.of(context).text2,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 10.5, letterSpacing: 0,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? KodaPalette.of(context).text : KodaPalette.of(context).text2,
+                  ),
                 ),
               ),
             ],

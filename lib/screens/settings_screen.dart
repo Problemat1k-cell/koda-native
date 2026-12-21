@@ -56,7 +56,7 @@ class SettingsScreen extends StatelessWidget {
               _card(
                 p: p,
                 label: 'ЗВУК И ПОТОК',
-                badge: 'KODA NATIVE 2.3',
+                badge: 'KODA NATIVE 2.6',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -631,9 +631,9 @@ class SettingsScreen extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: p.border),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [p.surface2.withValues(alpha: .72), p.surface]),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: p.borderHi),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -693,7 +693,7 @@ class SettingsScreen extends StatelessWidget {
                 height: 35,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: active ? (p.isLight ? Colors.white : const Color(0xFF2C2C32)) : Colors.transparent,
+                  color: active ? p.lime : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
                   boxShadow: active && p.isLight
                       ? [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 6)]
@@ -706,7 +706,7 @@ class SettingsScreen extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: active ? p.text : p.text2,
+                    color: active ? (p.isLight ? Colors.white : p.bg) : p.text2,
                   ),
                 ),
               ),
@@ -746,9 +746,9 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  maxLines: 2,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.25, color: p.text),
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, height: 1.2, color: p.text),
                 ),
                 const SizedBox(height: 2),
                 Text(

@@ -134,7 +134,7 @@ class _ImportScreenState extends State<ImportScreen> {
         backgroundColor: p.bg,
         foregroundColor: p.text,
         elevation: 0,
-        title: Text('Перенос музыки', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.text)),
+        title: Text('Импорт музыки', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.text)),
       ),
       body: ListView(
         physics: const BouncingScrollPhysics(),

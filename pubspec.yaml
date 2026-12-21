@@ -1,7 +1,7 @@
 name: koda_native
 description: KODA Music — 100% Native Cross-Platform Streaming & Offline Player
 publish_to: 'none'
-version: 2.6.0+13
+version: 3.0.0+20
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

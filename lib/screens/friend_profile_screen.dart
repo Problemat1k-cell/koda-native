@@ -242,7 +242,7 @@ class _FriendProfileScreenState extends State<FriendProfileScreen> {
                                                 const SizedBox(width: 6),
                                               ],
                                               Text(
-                                                np.isPlaying ? 'СЕЙЧАС СЛУШАЕТ' : 'НЕДАВНО СЛУШАЛ',
+                                    np.isPlaying ? 'Сейчас слушает' : 'Недавно слушал',
                                                 style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.2, color: p.lime),
                                               ),
                                             ],

@@ -120,7 +120,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 18, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Медиатека', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, letterSpacing: -0.7, color: p.text)),
+              Text('Медиатека', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.9, color: p.text)),
+              const SizedBox(height: 4),
+              Text('Всё, что хочется переслушать', style: TextStyle(fontSize: 13, color: p.text2)),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 KodaTapScale(
@@ -339,13 +341,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
               physics: const BouncingScrollPhysics(),
               child: Row(
                 children: [
-                  _chip(p, 'likes', 'Мне нравится (${app.likes.length})'),
+                  _chip(p, 'likes', 'Любимое ${app.likes.length}'),
                   const SizedBox(width: 8),
-                  _chip(p, 'offline', 'Скачанное (${offlineTracks.length})'),
+                  _chip(p, 'offline', 'Офлайн ${offlineTracks.length}'),
                   const SizedBox(width: 8),
-                  _chip(p, 'playlists', 'Плейлисты (${app.playlists.length})'),
+                  _chip(p, 'playlists', 'Плейлисты ${app.playlists.length}'),
                   const SizedBox(width: 8),
-                  _chip(p, 'artists', 'Исполнители (${app.favoriteArtists.length})'),
+                  _chip(p, 'artists', 'Артисты ${app.favoriteArtists.length}'),
                   const SizedBox(width: 8),
                   _chip(p, 'history', 'История'),
                 ],

@@ -136,25 +136,33 @@ class _SearchScreenState extends State<SearchScreen> {
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-            child: Text('Поиск', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: p.text)),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Найти музыку', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -.9, color: p.text)),
+                const SizedBox(height: 4),
+                Text('Треки, артисты, альбомы и подборки', style: TextStyle(fontSize: 13, color: p.text2)),
+              ],
+            ),
           ),
         ),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Container(
-              height: 46,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              height: 54,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               decoration: BoxDecoration(
-                color: p.surface2,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.border),
+                color: p.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: p.borderHi),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 16, offset: const Offset(0, 7))],
               ),
               child: Row(
                 children: [
-                  KodaVectorIcon(KodaIconType.search, size: 17, color: p.text2),
-                  const SizedBox(width: 10),
+                  KodaVectorIcon(KodaIconType.search, size: 19, color: p.lime),
+                  const SizedBox(width: 11),
                   Expanded(
                     child: TextField(
                       controller: _ctrl,
@@ -283,7 +291,7 @@ class _SearchScreenState extends State<SearchScreen> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
-              child: Text('Популярное', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.text2)),
+              child: Text('Популярные запросы', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.text)),
             ),
           ),
           SliverToBoxAdapter(

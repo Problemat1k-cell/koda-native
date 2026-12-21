@@ -513,11 +513,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   const SizedBox(width: 6),
                                 ],
                                 Text(
-                                  isPlayingNow ? 'СЕЙЧАС СЛУШАЕТ' : 'ПОСЛЕДНИЙ ТРЕК',
+                                  isPlayingNow ? 'Сейчас слушает' : 'Последний трек',
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.2,
+                                    letterSpacing: .2,
                                     color: isPlayingNow ? p.lime : p.text3,
                                   ),
                                 ),
@@ -825,19 +825,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: p.border),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [p.surface2, p.surface],
+                ),
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(color: p.borderHi),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .18), blurRadius: 22, offset: const Offset(0, 10))],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(CupertinoIcons.person_crop_circle, size: 44, color: p.lime),
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(color: p.lime.withValues(alpha: .16), borderRadius: BorderRadius.circular(17)),
+                    child: Icon(CupertinoIcons.person_crop_circle, size: 30, color: p.lime),
+                  ),
                   const SizedBox(height: 16),
-                  Text('Войдите в KODA', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -0.5, color: p.text)),
+                  Text('Слушай без границ', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: -0.7, color: p.text)),
                   const SizedBox(height: 6),
                   Text(
-                    'Сохраните свою музыку на всех устройствах. Откройте Telegram, отправьте боту /login и введите код.',
+                    'Войди в KODA, чтобы синхронизировать лайки, плейлисты, историю и офлайн-музыку на всех устройствах.',
                     style: TextStyle(fontSize: 13, color: p.text2, height: 1.45),
                   ),
                   const SizedBox(height: 12),

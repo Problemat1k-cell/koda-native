@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
@@ -6,7 +7,6 @@ import '../core/theme.dart';
 import '../models/track.dart';
 import '../state/app_state.dart';
 import '../widgets/koda_icons.dart';
-import '../widgets/koda_visuals.dart';
 import '../widgets/track_tile.dart';
 import 'artist_screen.dart';
 import 'lyrics_screen.dart';
@@ -368,13 +368,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
-                                            widget.appState.playContext.toUpperCase(),
+                                            widget.appState.playContext,
                                             textAlign: TextAlign.center,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
-                                              fontSize: 11.5,
-                                              letterSpacing: 1.1,
+                                              fontSize: 12,
+                                              letterSpacing: .2,
                                               fontWeight: FontWeight.w700,
                                               color: KodaColors.text2,
                                             ),
@@ -423,42 +423,35 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                       child: Center(
                                         child: ConstrainedBox(
                                           constraints: BoxConstraints(
-                                            maxWidth: (screenH * 0.47).clamp(190.0, 470.0).toDouble(),
-                                            maxHeight: (screenH * 0.47).clamp(190.0, 470.0).toDouble(),
+                                            maxWidth: math.min(MediaQuery.sizeOf(context).width - 48, screenH * .36),
+                                            maxHeight: math.min(MediaQuery.sizeOf(context).width - 48, screenH * .36),
                                           ),
                                           child: AspectRatio(
                                             aspectRatio: 1,
-                                            child: KodaArtworkStage(
-                                              track: track,
-                                              size: (screenH * 0.47).clamp(190.0, 470.0).toDouble(),
-                                              playing: widget.appState.isPlaying,
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                borderRadius: BorderRadius.circular(24),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black.withValues(alpha: .42),
+                                                    blurRadius: 28,
+                                                    offset: const Offset(0, 18),
+                                                  ),
+                                                ],
+                                              ),
+                                              child: TrackCoverArt(
+                                                url: track.cover,
+                                                size: math.min(MediaQuery.sizeOf(context).width - 48, screenH * .36),
+                                                radius: 24,
+                                                fallbackArtist: track.primaryArtist,
+                                                fallbackTitle: track.title,
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
                                     const SizedBox(height: 18),
-
-                                    Row(
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                                          decoration: BoxDecoration(
-                                            color: KodaColors.lime.withValues(alpha: .13),
-                                            borderRadius: BorderRadius.circular(999),
-                                            border: Border.all(color: KodaColors.lime.withValues(alpha: .28)),
-                                          ),
-                                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                            Icon(Icons.equalizer_rounded, size: 13, color: KodaColors.lime),
-                                            const SizedBox(width: 5),
-                                            const Text('СЕЙЧАС ИГРАЕТ', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, letterSpacing: 1.0, color: KodaColors.lime)),
-                                          ]),
-                                        ),
-                                        const Spacer(),
-                                        Text(widget.appState.playContext, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: KodaColors.text3)),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
 
                                     // Title + Clickable Artists + Like
                                     Row(
@@ -618,12 +611,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
 
                                     const SizedBox(height: 22),
 
-                                    // Sleek Unified Frosted Action Dock with Crisp High-Craft Icons
+                                    // Secondary player actions stay compact so the main controls remain visible.
                                     Container(
-                                      padding: const EdgeInsets.all(5),
+                                      padding: const EdgeInsets.all(4),
                                       decoration: BoxDecoration(
-                                        color: Colors.transparent,
-                                        borderRadius: BorderRadius.circular(12),
+                                        color: KodaColors.surface.withValues(alpha: .72),
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(color: KodaColors.border),
                                       ),
                                       child: Row(
                                         children: [
@@ -665,9 +659,18 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
 
                                     const SizedBox(height: 12),
                                     Row(children: [
-                                      Expanded(child: OutlinedButton.icon(onPressed: () => openKodaConnect(context, widget.appState), icon: const Icon(Icons.devices_rounded, size: 20), label: const Text('Устройства'))),
+                                      Expanded(child: _wideActionButton(
+                                        icon: Icons.devices_rounded,
+                                        label: 'Устройства',
+                                        onTap: () => openKodaConnect(context, widget.appState),
+                                      )),
                                       const SizedBox(width: 8),
-                                      Expanded(child: OutlinedButton.icon(onPressed: () => _openSleepSheet(context), icon: Icon(Icons.bedtime_outlined, size: 20, color: widget.appState.sleepAtEnd || widget.appState.sleepMinutes > 0 ? KodaColors.lime : null), label: Text(widget.appState.sleepAtEnd ? 'До конца' : widget.appState.sleepMinutes > 0 ? '${widget.appState.sleepMinutes} мин' : 'Таймер'))),
+                                      Expanded(child: _wideActionButton(
+                                        icon: Icons.bedtime_outlined,
+                                        label: widget.appState.sleepAtEnd ? 'До конца' : widget.appState.sleepMinutes > 0 ? '${widget.appState.sleepMinutes} мин' : 'Таймер',
+                                        accent: widget.appState.sleepAtEnd || widget.appState.sleepMinutes > 0,
+                                        onTap: () => _openSleepSheet(context),
+                                      )),
                                     ]),
                                     // ==================== SECTION 1: УЧАСТНИКИ ТРЕКА ====================
                                     const SizedBox(height: 28),
@@ -824,7 +827,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        height: 54,
+        height: 58,
         decoration: BoxDecoration(
           color: active ? KodaColors.lime.withValues(alpha: 0.16) : Colors.transparent,
           borderRadius: BorderRadius.circular(15),
@@ -834,14 +837,49 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
           children: [
             Icon(icon, size: 21, color: active ? KodaColors.lime : Colors.white.withValues(alpha: 0.85)),
             const SizedBox(height: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: active ? KodaColors.lime : Colors.white.withValues(alpha: 0.62),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: active ? KodaColors.lime : Colors.white.withValues(alpha: 0.62),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _wideActionButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool accent = false,
+  }) {
+    return KodaTapScale(
+      onTap: onTap,
+      child: Container(
+        height: 46,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: accent ? KodaColors.lime.withValues(alpha: .13) : KodaColors.surface,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: accent ? KodaColors.lime.withValues(alpha: .5) : KodaColors.borderHi),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18, color: accent ? KodaColors.lime : KodaColors.text2),
+            const SizedBox(width: 7),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label, maxLines: 1, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: accent ? KodaColors.lime : Colors.white)),
               ),
             ),
           ],

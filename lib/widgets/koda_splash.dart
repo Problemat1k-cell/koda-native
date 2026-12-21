@@ -130,22 +130,22 @@ class _KodaSplashOverlayState extends State<KodaSplashOverlay> with SingleTicker
                         child: const Column(
                           children: [
                             Text(
-                              'K O D A',
+                              'KODA',
                               style: TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w900,
-                                letterSpacing: 5.5,
+                                letterSpacing: 2.8,
                                 color: Colors.white,
                                 decoration: TextDecoration.none,
                               ),
                             ),
                             SizedBox(height: 5),
                             Text(
-                              'NATIVE SOUND ENGINE',
+                              'PERSONAL MUSIC',
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
-                                letterSpacing: 2.6,
+                                letterSpacing: 2.1,
                                 color: KodaColors.lime,
                                 decoration: TextDecoration.none,
                               ),
