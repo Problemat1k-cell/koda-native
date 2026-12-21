@@ -42,15 +42,82 @@ class FeedScreen extends StatelessWidget {
       child: CustomScrollView(
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         slivers: [
-          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Для вас', style: TextStyle(color: p.text, fontSize: 27, letterSpacing: -0.7, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 12),
-            Row(children: [
-              Expanded(child: _quickMix(p, Icons.favorite_rounded, 'Любимые', pluralTracksRu(appState.likes.length), () { if (appState.likes.isNotEmpty) appState.playTracks(appState.likes, 0, contextLabel: 'Мне нравится'); else appState.showStatus('Добавьте любимые треки'); })),
-              const SizedBox(width: 8),
-              Expanded(child: _quickMix(p, Icons.download_done_rounded, 'Офлайн', pluralTracksRu(appState.offline.records.length), () { final tracks = appState.offline.records.map((r) => r.track).toList(); if (tracks.isNotEmpty) appState.playTracks(tracks, 0, contextLabel: 'Офлайн'); else appState.showStatus('Пока нет загрузок'); })),
-            ]),
-          ]))),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Твоя музыка', style: TextStyle(color: p.text3, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .5)),
+                            const SizedBox(height: 3),
+                            Text('Для вас', style: TextStyle(color: p.text, fontSize: 30, letterSpacing: -1, fontWeight: FontWeight.w800)),
+                          ],
+                        ),
+                      ),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: p.lime.withValues(alpha: .12),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: p.lime.withValues(alpha: .25)),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.auto_awesome_rounded, size: 13, color: p.lime),
+                            const SizedBox(width: 5),
+                            Text('умный микс', style: TextStyle(color: p.lime, fontSize: 11, fontWeight: FontWeight.w800)),
+                          ]),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    Expanded(child: _quickMix(p, Icons.favorite_rounded, 'Любимые', pluralTracksRu(appState.likes.length), () { if (appState.likes.isNotEmpty) appState.playTracks(appState.likes, 0, contextLabel: 'Мне нравится'); else appState.showStatus('Добавьте любимые треки'); })),
+                    const SizedBox(width: 8),
+                    Expanded(child: _quickMix(p, Icons.download_done_rounded, 'Офлайн', pluralTracksRu(appState.offline.records.length), () { final tracks = appState.offline.records.map((r) => r.track).toList(); if (tracks.isNotEmpty) appState.playTracks(tracks, 0, contextLabel: 'Офлайн'); else appState.showStatus('Пока нет загрузок'); })),
+                  ]),
+                  const SizedBox(height: 18),
+                  Text('Быстрые миксы', style: TextStyle(color: p.text, fontSize: 17, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 104,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: 4,
+                      separatorBuilder: (_, __) => const SizedBox(width: 10),
+                      itemBuilder: (_, index) {
+                        const mixes = [
+                          ('Ночной вайб', 'night', 'Мягкий бас'),
+                          ('Фонк на максимум', 'phonk', 'Громче, быстрее'),
+                          ('В дорогу', 'drive', 'Ритм без пауз'),
+                          ('Спокойный вечер', 'chill', 'Без суеты'),
+                        ];
+                        final mix = mixes[index];
+                        return _mixCard(p, mix.$1, mix.$3, const [
+                          'assets/art/gen_under.jpg',
+                          'assets/art/gen_phonk.jpg',
+                          'assets/art/col_drive.jpg',
+                          'assets/art/col_night.jpg',
+                        ][index], () {
+                          appState.setMood(mix.$2, playNow: false);
+                          appState.refreshWave(startPlayback: true);
+                        });
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           // ==================== SIGNATURE KODA PULSE HERO CARD (UNIQUE KODA IDENTITY!) ====================
           SliverToBoxAdapter(
             child: Padding(
@@ -59,19 +126,28 @@ class FeedScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    begin: Alignment.topCenter,
+                    begin: Alignment.topLeft,
                     end: Alignment.bottomCenter,
-                    colors: [p.surface, p.surface],
+                    colors: [
+                      Color.lerp(p.surface, p.surface2, .38)!,
+                      p.surface,
+                      Color.lerp(p.surface, p.bg, .55)!,
+                    ],
                   ),
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(24),
                   border: Border.all(
-                    color: p.border,
+                    color: p.borderHi,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.05),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+                      color: p.lime.withValues(alpha: .045),
+                      blurRadius: 34,
+                      spreadRadius: 2,
+                    ),
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      blurRadius: 18,
+                      offset: const Offset(0, 9),
                     ),
                   ],
                 ),
@@ -694,6 +770,56 @@ class FeedScreen extends StatelessWidget {
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontWeight: FontWeight.w800, fontSize: 13)), Text(subtitle, style: TextStyle(color: p.text2, fontSize: 11))])),
     ]),
   ));
+
+  Widget _mixCard(KodaPalette p, String title, String subtitle, String asset, VoidCallback onTap) {
+    return KodaTapScale(
+      scale: .97,
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: SizedBox(
+          width: 166,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.asset(asset, fit: BoxFit.cover),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.black.withValues(alpha: .08), Colors.black.withValues(alpha: .82)],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withValues(alpha: .72), fontSize: 11)),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: Container(
+                  width: 27,
+                  height: 27,
+                  decoration: BoxDecoration(color: p.lime, shape: BoxShape.circle),
+                  child: Icon(Icons.play_arrow_rounded, color: p.bg, size: 17),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _regionTab(KodaPalette p, String label, bool active, VoidCallback onTap) {
     return GestureDetector(

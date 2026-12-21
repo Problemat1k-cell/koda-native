@@ -7,8 +7,8 @@ class KodaSignalArt extends StatelessWidget {
   const KodaSignalArt({super.key, required this.mood});
   @override
   Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(12),
-    child: SizedBox(height: 126, width: double.infinity,
+    borderRadius: BorderRadius.circular(18),
+    child: SizedBox(height: 142, width: double.infinity,
       child: CustomPaint(painter: _SignalPainter(mood))),
   );
 }

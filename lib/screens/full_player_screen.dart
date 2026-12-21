@@ -6,6 +6,7 @@ import '../core/theme.dart';
 import '../models/track.dart';
 import '../state/app_state.dart';
 import '../widgets/koda_icons.dart';
+import '../widgets/koda_visuals.dart';
 import '../widgets/track_tile.dart';
 import 'artist_screen.dart';
 import 'lyrics_screen.dart';
@@ -299,7 +300,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
               child: ClipRRect(
                 borderRadius: BorderRadius.vertical(top: Radius.circular(cornerRadius)),
                 child: Container(
-                  color: const Color(0xFF08080B),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFF111923), Color(0xFF080A0F), Color(0xFF050609)],
+                    ),
+                  ),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -414,33 +421,44 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> with SingleTickerPr
                                       onVerticalDragUpdate: _onDragUpdate,
                                       onVerticalDragEnd: _onDragEnd,
                                       child: Center(
-                                        child: AnimatedScale(
-                                          scale: 1.0,
-                                          duration: const Duration(milliseconds: 280),
-                                          curve: Curves.easeOutCubic,
-                                          child: ConstrainedBox(
-                                            constraints: BoxConstraints(maxWidth: (screenH * 0.43).clamp(150.0, 420.0).toDouble(), maxHeight: (screenH * 0.43).clamp(150.0, 420.0).toDouble()),
-                                            child: AspectRatio(
-                                              aspectRatio: 1,
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  borderRadius: BorderRadius.circular(12),
-                                                  boxShadow: [
-                                                    BoxShadow(
-                                                      color: Colors.black.withValues(alpha: 0.28),
-                                                      blurRadius: 22,
-                                                      offset: const Offset(0, 18),
-                                                    ),
-                                                  ],
-                                                ),
-                                                child: TrackCoverArt(url: track.cover, size: 420, radius: 12, fallbackArtist: track.primaryArtist, fallbackTitle: track.title),
-                                              ),
+                                        child: ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxWidth: (screenH * 0.47).clamp(190.0, 470.0).toDouble(),
+                                            maxHeight: (screenH * 0.47).clamp(190.0, 470.0).toDouble(),
+                                          ),
+                                          child: AspectRatio(
+                                            aspectRatio: 1,
+                                            child: KodaArtworkStage(
+                                              track: track,
+                                              size: (screenH * 0.47).clamp(190.0, 470.0).toDouble(),
+                                              playing: widget.appState.isPlaying,
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
                                     const SizedBox(height: 18),
+
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                          decoration: BoxDecoration(
+                                            color: KodaColors.lime.withValues(alpha: .13),
+                                            borderRadius: BorderRadius.circular(999),
+                                            border: Border.all(color: KodaColors.lime.withValues(alpha: .28)),
+                                          ),
+                                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                            Icon(Icons.equalizer_rounded, size: 13, color: KodaColors.lime),
+                                            const SizedBox(width: 5),
+                                            const Text('СЕЙЧАС ИГРАЕТ', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, letterSpacing: 1.0, color: KodaColors.lime)),
+                                          ]),
+                                        ),
+                                        const Spacer(),
+                                        Text(widget.appState.playContext, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: KodaColors.text3)),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
 
                                     // Title + Clickable Artists + Like
                                     Row(

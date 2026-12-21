@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../core/theme.dart';
@@ -181,19 +182,41 @@ class _ShellScreenState extends State<ShellScreen> {
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
                       child: KodaMiniPlayerBar(appState: app),
                     ),
-                  if (!keyboardOpen) SafeArea(
-                    top: false,
-                    child: Container(
-                      decoration: BoxDecoration(color: p.bg, border: Border(top: BorderSide(color: p.border))),
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(children: [
-                        _navItem(0, KodaIconType.pulse, 'Главная'),
-                        _navItem(1, KodaIconType.search, 'Поиск'),
-                        _navItem(2, KodaIconType.library, 'Медиатека'),
-                        _navItem(3, KodaIconType.profile, 'Профиль'),
-                      ]),
+                  if (!keyboardOpen)
+                    SafeArea(
+                      top: false,
+                      minimum: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(26),
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                          child: Container(
+                            height: 66,
+                            decoration: BoxDecoration(
+                              color: p.tabBar.withValues(alpha: .88),
+                              borderRadius: BorderRadius.circular(26),
+                              border: Border.all(color: p.borderHi),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: .22),
+                                  blurRadius: 22,
+                                  offset: const Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                            child: Row(
+                              children: [
+                                _navItem(0, KodaIconType.pulse, 'Главная'),
+                                _navItem(1, KodaIconType.search, 'Поиск'),
+                                _navItem(2, KodaIconType.library, 'Медиатека'),
+                                _navItem(3, KodaIconType.profile, 'Профиль'),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
                 ],
               ),
 
@@ -243,35 +266,38 @@ class _ShellScreenState extends State<ShellScreen> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => _setTab(idx),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            KodaVectorIcon(
-              icon,
-              size: 23,
-              color: active ? KodaPalette.of(context).text : KodaPalette.of(context).text2,
-              strokeWidth: active ? 2.1 : 1.75,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          decoration: BoxDecoration(
+            color: active ? KodaPalette.of(context).lime.withValues(alpha: .16) : Colors.transparent,
+            borderRadius: BorderRadius.circular(19),
+            border: Border.all(
+              color: active ? KodaPalette.of(context).lime.withValues(alpha: .26) : Colors.transparent,
             ),
-            const SizedBox(height: 4),
-            Text(
-              label, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5, letterSpacing: 0,
-                fontWeight: FontWeight.w600,
-                color: active ? KodaPalette.of(context).text : KodaPalette.of(context).text2,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              KodaVectorIcon(
+                icon,
+                size: 21,
+                color: active ? KodaPalette.of(context).lime : KodaPalette.of(context).text2,
+                strokeWidth: active ? 2.1 : 1.75,
               ),
-            ),
-            const SizedBox(height: 3),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: active ? 5 : 0,
-              height: 4,
-              decoration: BoxDecoration(
-                color: active ? KodaPalette.of(context).lime : Colors.transparent,
-                borderRadius: BorderRadius.circular(4),
+              const SizedBox(height: 3),
+              Text(
+                label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5, letterSpacing: 0,
+                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                  color: active ? KodaPalette.of(context).text : KodaPalette.of(context).text2,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

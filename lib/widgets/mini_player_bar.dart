@@ -54,9 +54,13 @@ class KodaMiniPlayerBar extends StatelessWidget {
           child: Container(
             height: 62,
             decoration: BoxDecoration(
-              color: p.surface,
+              gradient: LinearGradient(
+                colors: [p.surface2.withValues(alpha: .96), p.surface.withValues(alpha: .98)],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.border),
+              border: Border.all(color: p.borderHi),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: p.isLight ? 0.05 : 0.16),
@@ -94,7 +98,7 @@ class KodaMiniPlayerBar extends StatelessWidget {
                       TrackCoverArt(
                         url: curTrack.cover,
                         size: 44,
-                        radius: 6,
+                        radius: 11,
                         fallbackArtist: curTrack.primaryArtist,
                         fallbackTitle: curTrack.title,
                       ),
@@ -135,7 +139,7 @@ class KodaMiniPlayerBar extends StatelessWidget {
                           width: 40,
                           height: 40,
                           decoration: BoxDecoration(
-                            color: Colors.transparent,
+                            color: p.lime,
                             shape: BoxShape.circle,
                           ),
                           child: Center(
@@ -147,7 +151,7 @@ class KodaMiniPlayerBar extends StatelessWidget {
                                   )
                                 : KodaVectorIcon(
                                     appState.isPlaying ? KodaIconType.pause : KodaIconType.play,
-                                    color: p.text,
+                                    color: p.bg,
                                     size: 22,
                                   ),
                           ),

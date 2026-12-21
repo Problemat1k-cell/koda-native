@@ -34,36 +34,36 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
   });
 
   static const KodaPalette dark = KodaPalette(
-    bg: Color(0xFF10110F),
-    surface: Color(0xFF191B18),
-    surface2: Color(0xFF242622),
-    surface3: Color(0xFF30332D),
-    lime: Color(0xFFC4EF72),
+    bg: Color(0xFF0A0D11),
+    surface: Color(0xFF12171E),
+    surface2: Color(0xFF1B232D),
+    surface3: Color(0xFF29333E),
+    lime: Color(0xFFBDF36A),
     danger: Color(0xFFFF453A),
     text: Color(0xFFFFFFFF),
-    text2: Color(0xFFC0C3BC),
-    text3: Color(0xFF93998D),
+    text2: Color(0xFFB7C0C9),
+    text3: Color(0xFF84909B),
     border: Color(0x14FFFFFF),
     borderHi: Color(0x28FFFFFF),
-    glass: Color(0xF0191B18),
-    tabBar: Color(0xFF10110F),
+    glass: Color(0xF012171E),
+    tabBar: Color(0xFF0A0D11),
     isLight: false,
   );
 
   static const KodaPalette midnight = KodaPalette(
-    bg: Color(0xFF101418),
-    surface: Color(0xFF191E23),
-    surface2: Color(0xFF222931),
-    surface3: Color(0xFF303A43),
-    lime: Color(0xFFC4EF72),
+    bg: Color(0xFF080C14),
+    surface: Color(0xFF111827),
+    surface2: Color(0xFF1C2739),
+    surface3: Color(0xFF2C3B50),
+    lime: Color(0xFFBDF36A),
     danger: Color(0xFFFF453A),
     text: Color(0xFFFFFFFF),
-    text2: Color(0xFFC1CAD2),
-    text3: Color(0xFF919DA7),
+    text2: Color(0xFFB8C5D4),
+    text3: Color(0xFF8797AA),
     border: Color(0x16FFFFFF),
     borderHi: Color(0x24FFFFFF),
-    glass: Color(0xF0191E23),
-    tabBar: Color(0xFF101418),
+    glass: Color(0xF0111827),
+    tabBar: Color(0xFF080C14),
     isLight: false,
   );
 
@@ -146,15 +146,15 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
 }
 
 class KodaColors {
-  static const Color bg = Color(0xFF10110F);
-  static const Color surface = Color(0xFF191B18);
-  static const Color surface2 = Color(0xFF242622);
-  static const Color surface3 = Color(0xFF30332D);
-  static const Color lime = Color(0xFFC4EF72);
+  static const Color bg = Color(0xFF0A0D11);
+  static const Color surface = Color(0xFF12171E);
+  static const Color surface2 = Color(0xFF1B232D);
+  static const Color surface3 = Color(0xFF29333E);
+  static const Color lime = Color(0xFFBDF36A);
   static const Color danger = Color(0xFFFF453A);
   static const Color text = Color(0xFFFFFFFF);
-  static const Color text2 = Color(0xFFC0C3BC);
-  static const Color text3 = Color(0xFF93998D);
+  static const Color text2 = Color(0xFFB7C0C9);
+  static const Color text3 = Color(0xFF84909B);
   static const Color border = Color(0x14FFFFFF);
   static const Color borderHi = Color(0x28FFFFFF);
 }
