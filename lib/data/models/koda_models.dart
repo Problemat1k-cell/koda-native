@@ -1,0 +1,1207 @@
+import 'dart:convert';
+
+enum KodaWaveReason {
+  liked('Из любимого'),
+  newDiscovery('Новое открытие'),
+  recentArtist('Недавно слушали'),
+  favoriteArtist('Любимый артист'),
+  genreMatch('По вашему жанру'),
+  tasteMatch('В ваш вкус'),
+  seedTrack('Похоже на трек');
+
+  final String label;
+  const KodaWaveReason(this.label);
+
+  static KodaWaveReason? fromId(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final v in values) {
+      if (v.name == id) return v;
+    }
+    return null;
+  }
+}
+
+enum KodaWaveMode {
+  favorites('favorites', 'Знакомое'),
+  balanced('balanced', 'Баланс'),
+  discovery('discovery', 'Открытия'),
+  radio('radio', 'Похожее');
+
+  final String id;
+  final String label;
+  const KodaWaveMode(this.id, this.label);
+
+  static KodaWaveMode fromId(String id) =>
+      values.firstWhere((e) => e.id == id, orElse: () => KodaWaveMode.balanced);
+}
+
+enum KodaWaveScenario {
+  auto('auto', 'Для меня', 'Умный поток под ваш вкус', '', ''),
+  run('run', 'Для бега', 'Темп, драйв и ритм', 'energy', 'Спорт'),
+  work('work', 'Для работы', 'Фокус без лишнего шума', 'chill', 'Фокус'),
+  gym('gym', 'Для зала', 'Агрессивный бас и заряд', 'phonk', 'Спорт'),
+  night('night', 'Ночной', 'Атмосфера позднего города', 'night', 'Ночь'),
+  sad('sad', 'Грусть', 'Лирика и глубина', 'sad', '');
+
+  final String id;
+  final String label;
+  final String subtitle;
+  final String serverMood;
+  final String serverActivity;
+  const KodaWaveScenario(this.id, this.label, this.subtitle, this.serverMood, this.serverActivity);
+
+  static KodaWaveScenario fromId(String id) =>
+      values.firstWhere((e) => e.id == id, orElse: () => KodaWaveScenario.auto);
+}
+
+enum KodaRepeatMode { off, all, one }
+
+enum KodaSearchProvider {
+  auto('auto', 'Все'),
+  yandex('yandex', 'Яндекс'),
+  itunes('itunes', 'Apple'),
+  deezer('deezer', 'Deezer');
+
+  final String id;
+  final String label;
+  const KodaSearchProvider(this.id, this.label);
+}
+
+class KodaTrack {
+  final String id;
+  final String title;
+  final String artist;
+  final List<String> artists;
+  final String album;
+  final String cover;
+  final int duration;
+  final int? catalogDuration;
+  final String genre;
+  final String? ymId;
+  final String? directAudioUrl;
+  final bool explicit;
+  final String provider; // 'yandex' | 'itunes' | 'deezer' | 'koda'
+  final KodaWaveReason? waveReason;
+
+  const KodaTrack({
+    required this.id,
+    required this.title,
+    required this.artist,
+    this.artists = const [],
+    this.album = '',
+    this.cover = '',
+    this.duration = 0,
+    this.catalogDuration,
+    this.genre = '',
+    this.ymId,
+    this.directAudioUrl,
+    this.explicit = false,
+    this.provider = 'yandex',
+    this.waveReason,
+  });
+
+  String get primaryArtist {
+    if (artists.isNotEmpty && artists.first.trim().isNotEmpty) return artists.first.trim();
+    return artist.split(RegExp(r',|&|\bfeat\.?\b|\bft\.?\b', caseSensitive: false)).first.trim();
+  }
+
+  String get artistsDisplay {
+    if (artists.isNotEmpty) return artists.join(', ');
+    return artist;
+  }
+
+  String get trackKey => buildTrackKey(primaryArtist, title);
+
+  static String normalizeSearchText(String input) {
+    final buf = StringBuffer();
+    bool needSpace = false;
+    for (final rune in input.toLowerCase().runes) {
+      final ch = String.fromCharCode(rune);
+      final isAlnum = (rune >= 48 && rune <= 57) ||
+          (rune >= 97 && rune <= 122) ||
+          (rune >= 0x0400 && rune <= 0x04FF);
+      if (isAlnum) {
+        if (needSpace && buf.isNotEmpty) buf.write(' ');
+        buf.write(ch);
+        needSpace = false;
+      } else {
+        needSpace = true;
+      }
+    }
+    return buf.toString();
+  }
+
+  static String cleanTitle(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\s*[\(\[]\s*(feat\.?|ft\.?|official|video|audio|lyrics|lyric|remaster(?:ed)?|explicit|clean|radio\s+edit)[^\)\]]*[\)\]]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static List<String> splitArtists(String raw) {
+    final parts = raw
+        .split(RegExp(r'\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*', caseSensitive: false))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    return parts.isEmpty ? [raw.trim()] : parts;
+  }
+
+  static String buildTrackKey(String artist, String title) {
+    final a = normalizeSearchText(artist.split(',').first);
+    final t = normalizeSearchText(cleanTitle(title));
+    return '${a}__$t';
+  }
+
+  KodaTrack copyWith({
+    String? id,
+    String? title,
+    String? artist,
+    List<String>? artists,
+    String? album,
+    String? cover,
+    int? duration,
+    int? catalogDuration,
+    String? genre,
+    String? ymId,
+    String? directAudioUrl,
+    bool? explicit,
+    String? provider,
+    KodaWaveReason? waveReason,
+  }) {
+    return KodaTrack(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      artist: artist ?? this.artist,
+      artists: artists ?? this.artists,
+      album: album ?? this.album,
+      cover: cover ?? this.cover,
+      duration: duration ?? this.duration,
+      catalogDuration: catalogDuration ?? this.catalogDuration,
+      genre: genre ?? this.genre,
+      ymId: ymId ?? this.ymId,
+      directAudioUrl: directAudioUrl ?? this.directAudioUrl,
+      explicit: explicit ?? this.explicit,
+      provider: provider ?? this.provider,
+      waveReason: waveReason ?? this.waveReason,
+    );
+  }
+
+  factory KodaTrack.fromJson(Map<String, dynamic> j) {
+    final rawArtist = (j['artist'] ?? j['artists_display'] ?? '').toString().trim();
+    final rawTitle = (j['title'] ?? '').toString().trim();
+    List<String> arts = [];
+    if (j['artists'] is List) {
+      for (final a in j['artists'] as List) {
+        if (a is String && a.trim().isNotEmpty) {
+          arts.add(a.trim());
+        } else if (a is Map && a['name'] != null) {
+          arts.add(a['name'].toString().trim());
+        }
+      }
+    }
+    if (arts.isEmpty && rawArtist.isNotEmpty) {
+      arts = splitArtists(rawArtist);
+    }
+    final dur = (j['duration'] is num) ? (j['duration'] as num).round() : 0;
+    final catDur = (j['catalogDuration'] is num) ? (j['catalogDuration'] as num).round() : (dur > 0 ? dur : null);
+    final rawCover = (j['cover'] ?? j['coverUrl'] ?? j['artwork'] ?? '').toString().trim();
+    final explicitFlag = j['explicit'] == true ||
+        j['contentWarning'] == 'explicit' ||
+        rawTitle.toLowerCase().contains('explicit');
+
+    return KodaTrack(
+      id: (j['id'] ?? '${rawArtist}_$rawTitle'.hashCode).toString(),
+      title: rawTitle,
+      artist: rawArtist.isNotEmpty ? rawArtist : arts.join(', '),
+      artists: arts,
+      album: (j['album'] ?? '').toString(),
+      cover: rawCover,
+      duration: dur,
+      catalogDuration: catDur,
+      genre: (j['genre'] ?? '').toString(),
+      ymId: j['ymId']?.toString() ?? j['ym_id']?.toString(),
+      directAudioUrl: j['audio_url']?.toString() ?? j['directAudioUrl']?.toString(),
+      explicit: explicitFlag,
+      provider: (j['provider'] ?? (j['ymId'] != null || j['ym_id'] != null ? 'yandex' : 'koda')).toString(),
+      waveReason: KodaWaveReason.fromId(j['waveReason']?.toString()),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'artist': artist,
+        'artists': artists,
+        'album': album,
+        'cover': cover,
+        'duration': duration,
+        if (catalogDuration != null) 'catalogDuration': catalogDuration,
+        'genre': genre,
+        if (ymId != null) 'ymId': ymId,
+        if (directAudioUrl != null) 'audio_url': directAudioUrl,
+        'explicit': explicit,
+        'provider': provider,
+        if (waveReason != null) 'waveReason': waveReason!.name,
+      };
+}
+
+class KodaHistoryEntry {
+  final KodaTrack track;
+  final int playedAtMs;
+  final bool completed;
+  final bool skipped;
+
+  const KodaHistoryEntry({
+    required this.track,
+    required this.playedAtMs,
+    this.completed = false,
+    this.skipped = false,
+  });
+
+  factory KodaHistoryEntry.fromJson(Map<String, dynamic> j) {
+    if (j['track'] is Map) {
+      return KodaHistoryEntry(
+        track: KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)),
+        playedAtMs: (j['playedAtMs'] is num) ? (j['playedAtMs'] as num).toInt() : DateTime.now().millisecondsSinceEpoch,
+        completed: j['completed'] == true,
+        skipped: j['skipped'] == true,
+      );
+    }
+    return KodaHistoryEntry(
+      track: KodaTrack.fromJson(j),
+      playedAtMs: DateTime.now().millisecondsSinceEpoch,
+      completed: true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'track': track.toJson(),
+        'playedAtMs': playedAtMs,
+        'completed': completed,
+        'skipped': skipped,
+      };
+}
+
+class KodaPlaylist {
+  final String id;
+  final String title;
+  final String source;
+  final String cover;
+  final List<KodaTrack> tracks;
+  final bool isPublic;
+  final String authorName;
+  final int authorTgId;
+
+  const KodaPlaylist({
+    required this.id,
+    required this.title,
+    this.source = 'KODA',
+    this.cover = '',
+    this.tracks = const [],
+    this.isPublic = true,
+    this.authorName = '',
+    this.authorTgId = 0,
+  });
+
+  KodaPlaylist copyWith({
+    String? title,
+    String? cover,
+    List<KodaTrack>? tracks,
+    bool? isPublic,
+  }) {
+    return KodaPlaylist(
+      id: id,
+      title: title ?? this.title,
+      source: source,
+      cover: cover ?? this.cover,
+      tracks: tracks ?? this.tracks,
+      isPublic: isPublic ?? this.isPublic,
+      authorName: authorName,
+      authorTgId: authorTgId,
+    );
+  }
+
+  factory KodaPlaylist.fromJson(Map<String, dynamic> j) {
+    final list = <KodaTrack>[];
+    if (j['tracks'] is List) {
+      for (final item in j['tracks'] as List) {
+        if (item is Map) list.add(KodaTrack.fromJson(Map<String, dynamic>.from(item)));
+      }
+    }
+    final rawCover = (j['cover'] ?? '').toString();
+    final cov = rawCover.isNotEmpty
+        ? rawCover
+        : (list.isNotEmpty ? list.firstWhere((t) => t.cover.startsWith('http'), orElse: () => list.first).cover : '');
+    return KodaPlaylist(
+      id: (j['id'] ?? 'pl_${DateTime.now().millisecondsSinceEpoch}').toString(),
+      title: (j['title'] ?? 'Плейлист').toString(),
+      source: (j['source'] ?? 'KODA').toString(),
+      cover: cov,
+      tracks: list,
+      isPublic: j['is_public'] != false && j['isPublic'] != false,
+      authorName: (j['author_name'] ?? j['authorName'] ?? '').toString(),
+      authorTgId: (j['author_tg_id'] is num) ? (j['author_tg_id'] as num).toInt() : 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'source': source,
+        'cover': cover,
+        'tracks': tracks.map((t) => t.toJson()).toList(),
+        'is_public': isPublic,
+        'author_name': authorName,
+        'author_tg_id': authorTgId,
+      };
+}
+
+class KodaArtist {
+  final String name;
+  final String picture;
+  final String genre;
+  final int fans;
+  final String? dzId;
+  final String? ymId;
+
+  const KodaArtist({
+    required this.name,
+    this.picture = '',
+    this.genre = '',
+    this.fans = 0,
+    this.dzId,
+    this.ymId,
+  });
+
+  KodaArtist copyWith({String? picture, String? genre, int? fans, String? dzId, String? ymId}) {
+    return KodaArtist(
+      name: name,
+      picture: picture ?? this.picture,
+      genre: genre ?? this.genre,
+      fans: fans ?? this.fans,
+      dzId: dzId ?? this.dzId,
+      ymId: ymId ?? this.ymId,
+    );
+  }
+
+  factory KodaArtist.fromJson(Map<String, dynamic> j) {
+    return KodaArtist(
+      name: (j['name'] ?? '').toString().trim(),
+      picture: (j['picture'] ?? j['cover'] ?? j['photo'] ?? '').toString(),
+      genre: (j['genre'] ?? '').toString(),
+      fans: (j['fans'] is num) ? (j['fans'] as num).toInt() : 0,
+      dzId: j['dzId']?.toString() ?? j['id']?.toString(),
+      ymId: j['ymId']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'picture': picture,
+        'genre': genre,
+        'fans': fans,
+        if (dzId != null) 'dzId': dzId,
+        if (ymId != null) 'ymId': ymId,
+      };
+}
+
+class KodaAlbum {
+  final String title;
+  final String artist;
+  final String cover;
+  final String year;
+  final String? dzId;
+  final String? ymId;
+
+  const KodaAlbum({
+    required this.title,
+    required this.artist,
+    this.cover = '',
+    this.year = '',
+    this.dzId,
+    this.ymId,
+  });
+
+  factory KodaAlbum.fromJson(Map<String, dynamic> j) {
+    return KodaAlbum(
+      title: (j['title'] ?? '').toString(),
+      artist: (j['artist'] ?? '').toString(),
+      cover: (j['cover'] ?? '').toString(),
+      year: (j['year'] ?? '').toString(),
+      dzId: j['dzId']?.toString() ?? j['id']?.toString(),
+      ymId: j['ymId']?.toString(),
+    );
+  }
+}
+
+class KodaArtistFull {
+  final KodaArtist artist;
+  final List<KodaTrack> topTracks;
+  final List<KodaAlbum> albums;
+  final List<KodaArtist> related;
+
+  const KodaArtistFull({
+    required this.artist,
+    this.topTracks = const [],
+    this.albums = const [],
+    this.related = const [],
+  });
+}
+
+class KodaLyricWord {
+  final Duration start;
+  final Duration end;
+  final String text;
+  const KodaLyricWord({required this.start, required this.end, required this.text});
+}
+
+class KodaLyricLine {
+  final Duration time;
+  final Duration endTime;
+  final String text;
+  final List<KodaLyricWord> words;
+
+  const KodaLyricLine({
+    required this.time,
+    required this.endTime,
+    required this.text,
+    this.words = const [],
+  });
+}
+
+class KodaLyricsResult {
+  final bool synced;
+  final List<KodaLyricLine> lines;
+  const KodaLyricsResult({this.synced = false, this.lines = const []});
+}
+
+class KodaStreamInfo {
+  final String url;
+  final bool permanent;
+  final int duration;
+  final String source;
+  final bool uncensored;
+
+  const KodaStreamInfo({
+    required this.url,
+    this.permanent = false,
+    this.duration = 0,
+    this.source = 'stream',
+    this.uncensored = true,
+  });
+}
+
+class KodaSearchResult {
+  final List<KodaTrack> tracks;
+  final List<KodaArtist> artists;
+  final List<KodaAlbum> albums;
+  final String altQuery;
+
+  const KodaSearchResult({
+    this.tracks = const [],
+    this.artists = const [],
+    this.albums = const [],
+    this.altQuery = '',
+  });
+}
+
+class KodaNowPlaying {
+  final String title;
+  final String artist;
+  final String cover;
+  final String trackKey;
+  final int duration;
+  final bool isPlaying;
+  final int updatedAtMs;
+
+  const KodaNowPlaying({
+    required this.title,
+    required this.artist,
+    this.cover = '',
+    this.trackKey = '',
+    this.duration = 0,
+    this.isPlaying = false,
+    this.updatedAtMs = 0,
+  });
+
+  bool get isFresh {
+    if (title.isEmpty) return false;
+    if (updatedAtMs <= 0) return true;
+    return DateTime.now().millisecondsSinceEpoch - updatedAtMs < 1000 * 60 * 60 * 6;
+  }
+
+  KodaTrack toTrack() => KodaTrack(
+        id: 'np_${trackKey.isNotEmpty ? trackKey : title.hashCode}',
+        title: title,
+        artist: artist,
+        artists: KodaTrack.splitArtists(artist),
+        cover: cover,
+        duration: duration,
+      );
+
+  factory KodaNowPlaying.fromJson(Map<String, dynamic> j) => KodaNowPlaying(
+        title: (j['title'] ?? '').toString(),
+        artist: (j['artist'] ?? '').toString(),
+        cover: (j['cover'] ?? '').toString(),
+        trackKey: (j['track_key'] ?? '').toString(),
+        duration: (j['duration'] is num) ? (j['duration'] as num).round() : 0,
+        isPlaying: j['is_playing'] == true,
+        updatedAtMs: (j['updated_at'] is num) ? (j['updated_at'] as num).toInt() : 0,
+      );
+}
+
+class KodaFriend {
+  final int tgId;
+  final String displayName;
+  final String username;
+  final String bio;
+  final String avatarUrl;
+  final String bannerTheme;
+  final KodaNowPlaying? nowPlaying;
+  final List<KodaArtist> favoriteArtists;
+  final bool isVerifiedArtist;
+
+  const KodaFriend({
+    required this.tgId,
+    required this.displayName,
+    this.username = '',
+    this.bio = '',
+    this.avatarUrl = '',
+    this.bannerTheme = 'obsidian',
+    this.nowPlaying,
+    this.favoriteArtists = const [],
+    this.isVerifiedArtist = false,
+  });
+
+  factory KodaFriend.fromJson(Map<String, dynamic> j) {
+    KodaNowPlaying? np;
+    if (j['now_playing'] is Map) {
+      final parsed = KodaNowPlaying.fromJson(Map<String, dynamic>.from(j['now_playing'] as Map));
+      if (parsed.title.isNotEmpty) np = parsed;
+    }
+    final favs = <KodaArtist>[];
+    if (j['favorite_artists'] is List) {
+      for (final item in j['favorite_artists'] as List) {
+        if (item is Map) {
+          favs.add(KodaArtist.fromJson(Map<String, dynamic>.from(item)));
+        } else if (item is String && item.isNotEmpty) {
+          favs.add(KodaArtist(name: item));
+        }
+      }
+    }
+    final uName = (j['username'] ?? '').toString().trim();
+    final handle = uName.isEmpty ? '' : (uName.startsWith('@') ? uName : '@$uName');
+    return KodaFriend(
+      tgId: (j['tg_id'] is num) ? (j['tg_id'] as num).toInt() : int.tryParse('${j['tg_id'] ?? 0}') ?? 0,
+      displayName: (j['display_name'] ?? '').toString().trim().isNotEmpty
+          ? (j['display_name'] ?? '').toString().trim()
+          : (handle.isNotEmpty ? handle : 'Слушатель KODA'),
+      username: handle,
+      bio: (j['bio'] ?? '').toString(),
+      avatarUrl: (j['avatar_url'] ?? '').toString(),
+      bannerTheme: (j['banner_theme'] ?? 'obsidian').toString(),
+      nowPlaying: np,
+      favoriteArtists: favs,
+      isVerifiedArtist: j['is_verified_artist'] == true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'tg_id': tgId,
+        'display_name': displayName,
+        'username': username,
+        'bio': bio,
+        'avatar_url': avatarUrl,
+        'banner_theme': bannerTheme,
+        'is_verified_artist': isVerifiedArtist,
+        if (nowPlaying != null)
+          'now_playing': {
+            'title': nowPlaying!.title,
+            'artist': nowPlaying!.artist,
+            'cover': nowPlaying!.cover,
+            'track_key': nowPlaying!.trackKey,
+            'duration': nowPlaying!.duration,
+            'is_playing': nowPlaying!.isPlaying,
+            'updated_at': nowPlaying!.updatedAtMs,
+          },
+      };
+}
+
+class KodaFriendProfile {
+  final KodaFriend friend;
+  final String bannerUrl;
+  final int likesCount;
+  final List<KodaTrack> recentLikes;
+  final List<KodaArtist> favoriteArtists;
+  final List<KodaPlaylist> playlists;
+  final bool isFriend;
+  final int? tasteMatch;
+  final bool hideLikes;
+  final bool hidePlaylists;
+  final bool hideFavArtists;
+
+  const KodaFriendProfile({
+    required this.friend,
+    this.bannerUrl = '',
+    this.likesCount = 0,
+    this.recentLikes = const [],
+    this.favoriteArtists = const [],
+    this.playlists = const [],
+    this.isFriend = false,
+    this.tasteMatch,
+    this.hideLikes = false,
+    this.hidePlaylists = false,
+    this.hideFavArtists = false,
+  });
+}
+
+class KodaUserProfile {
+  final int id;
+  final String displayName;
+  final String username;
+  final String bio;
+  final String avatarUrl;
+  final String bannerTheme;
+  final String bannerUrl;
+
+  const KodaUserProfile({
+    required this.id,
+    required this.displayName,
+    this.username = '',
+    this.bio = '',
+    this.avatarUrl = '',
+    this.bannerTheme = 'obsidian',
+    this.bannerUrl = '',
+  });
+
+  KodaUserProfile copyWith({
+    String? displayName,
+    String? username,
+    String? bio,
+    String? avatarUrl,
+    String? bannerTheme,
+    String? bannerUrl,
+  }) {
+    return KodaUserProfile(
+      id: id,
+      displayName: displayName ?? this.displayName,
+      username: username ?? this.username,
+      bio: bio ?? this.bio,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      bannerTheme: bannerTheme ?? this.bannerTheme,
+      bannerUrl: bannerUrl ?? this.bannerUrl,
+    );
+  }
+
+  factory KodaUserProfile.fromJson(Map<String, dynamic> j) {
+    final u = (j['username'] ?? '').toString().trim();
+    return KodaUserProfile(
+      id: (j['tg_id'] is num) ? (j['tg_id'] as num).toInt() : ((j['id'] is num) ? (j['id'] as num).toInt() : 0),
+      displayName: (j['display_name'] ?? j['displayName'] ?? 'Слушатель KODA').toString(),
+      username: u.isEmpty ? '' : (u.startsWith('@') ? u : '@$u'),
+      bio: (j['bio'] ?? '').toString(),
+      avatarUrl: (j['avatar_url'] ?? j['avatarUrl'] ?? '').toString(),
+      bannerTheme: (j['banner_theme'] ?? j['bannerTheme'] ?? 'obsidian').toString(),
+      bannerUrl: (j['banner_url'] ?? j['bannerUrl'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'tg_id': id,
+        'display_name': displayName,
+        'username': username,
+        'bio': bio,
+        'avatar_url': avatarUrl,
+        'banner_theme': bannerTheme,
+        'banner_url': bannerUrl,
+      };
+}
+
+class KodaArtistVerification {
+  final String status;
+  final String stageName;
+  final String genre;
+  final String socialLink;
+  final String rejectReason;
+
+  const KodaArtistVerification({
+    this.status = 'none',
+    this.stageName = '',
+    this.genre = 'Хип-хоп',
+    this.socialLink = '',
+    this.rejectReason = '',
+  });
+
+  bool get isApproved => status == 'approved';
+  bool get isPending => status == 'pending';
+
+  factory KodaArtistVerification.fromJson(Map<String, dynamic> j) => KodaArtistVerification(
+        status: (j['status'] ?? 'none').toString(),
+        stageName: (j['stage_name'] ?? '').toString(),
+        genre: (j['genre'] ?? 'Хип-хоп').toString(),
+        socialLink: (j['social_link'] ?? '').toString(),
+        rejectReason: (j['reject_reason'] ?? '').toString(),
+      );
+}
+
+class KodaArtistRelease {
+  final String id;
+  final int tgId;
+  final String title;
+  final String artist;
+  final String feat;
+  final String genre;
+  final int duration;
+  final String coverUrl;
+  final String audioUrl;
+  final String status;
+  final String rejectReason;
+
+  const KodaArtistRelease({
+    required this.id,
+    this.tgId = 0,
+    required this.title,
+    required this.artist,
+    this.feat = '',
+    this.genre = 'KODA Release',
+    this.duration = 180,
+    this.coverUrl = '',
+    this.audioUrl = '',
+    this.status = 'pending',
+    this.rejectReason = '',
+  });
+
+  KodaTrack toTrack() => KodaTrack(
+        id: 'rel_$id',
+        title: title,
+        artist: artist,
+        artists: KodaTrack.splitArtists(artist),
+        cover: coverUrl,
+        duration: duration,
+        genre: genre,
+        directAudioUrl: audioUrl,
+        provider: 'koda',
+      );
+
+  factory KodaArtistRelease.fromJson(Map<String, dynamic> j) => KodaArtistRelease(
+        id: (j['id'] ?? '').toString(),
+        tgId: (j['tg_id'] is num) ? (j['tg_id'] as num).toInt() : 0,
+        title: (j['title'] ?? 'Без названия').toString(),
+        artist: (j['artist'] ?? 'Артист KODA').toString(),
+        feat: (j['feat'] ?? '').toString(),
+        genre: (j['genre'] ?? 'KODA Release').toString(),
+        duration: (j['duration'] is num) ? (j['duration'] as num).round() : 180,
+        coverUrl: (j['cover'] ?? j['cover_url'] ?? '').toString(),
+        audioUrl: (j['audio_url'] ?? '').toString(),
+        status: (j['status'] ?? 'pending').toString(),
+        rejectReason: (j['reject_reason'] ?? '').toString(),
+      );
+}
+
+/// 6-Band Audio FX Preset (matches Dotify FX sheet: 60, 150, 400, 1k, 2.4k, 15k)
+class KodaEqPreset {
+  final String id;
+  final String label;
+  final List<double> bands; // 6 values in -12..+12 dB
+  const KodaEqPreset(this.id, this.label, this.bands);
+}
+
+const List<String> kEqBandLabels = ['60', '150', '400', '1k', '2.4k', '15k'];
+
+const List<KodaEqPreset> kBuiltInEqPresets = [
+  KodaEqPreset('neutral', 'Нейтральный', [0, 0, 0, 0, 0, 0]),
+  KodaEqPreset('bass', 'Басы', [7, 5, 1, -1, 1, 2]),
+  KodaEqPreset('treble', 'Высокие', [-1, 0, 1, 3, 6, 8]),
+  KodaEqPreset('vocal', 'Вокал', [-2, 0, 3, 6, 4, 1]),
+  KodaEqPreset('rock', 'Рок', [5, 3, -1, 2, 5, 6]),
+  KodaEqPreset('pop', 'Поп', [2, 4, 2, 0, 3, 4]),
+  KodaEqPreset('jazz', 'Джаз', [3, 2, -1, 2, 4, 3]),
+  KodaEqPreset('classic', 'Классика', [4, 2, 0, 1, 3, 5]),
+];
+
+class KodaSavedFxProfile {
+  final String id;
+  final String name;
+  final String speedMode;
+  final double customSpeed;
+  final String eqPreset;
+  final List<double> eqBands;
+  final String spaceMode;
+  final double reverbMix;
+
+  const KodaSavedFxProfile({
+    required this.id,
+    required this.name,
+    required this.speedMode,
+    required this.customSpeed,
+    required this.eqPreset,
+    required this.eqBands,
+    required this.spaceMode,
+    required this.reverbMix,
+  });
+
+  factory KodaSavedFxProfile.fromJson(Map<String, dynamic> j) => KodaSavedFxProfile(
+        id: (j['id'] ?? '').toString(),
+        name: (j['name'] ?? 'Пресет').toString(),
+        speedMode: (j['speedMode'] ?? 'normal').toString(),
+        customSpeed: (j['customSpeed'] is num) ? (j['customSpeed'] as num).toDouble() : 1.0,
+        eqPreset: (j['eqPreset'] ?? 'neutral').toString(),
+        eqBands: (j['eqBands'] is List)
+            ? (j['eqBands'] as List).map((e) => (e is num) ? e.toDouble() : 0.0).toList()
+            : [0, 0, 0, 0, 0, 0],
+        spaceMode: (j['spaceMode'] ?? 'normal').toString(),
+        reverbMix: (j['reverbMix'] is num) ? (j['reverbMix'] as num).toDouble() : 0.0,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'speedMode': speedMode,
+        'customSpeed': customSpeed,
+        'eqPreset': eqPreset,
+        'eqBands': eqBands,
+        'spaceMode': spaceMode,
+        'reverbMix': reverbMix,
+      };
+}
+
+class KodaAudioFxState {
+  final String speedMode; // 'slowed' | 'normal' | 'sped' | 'custom'
+  final double customSpeed; // 0.65 .. 1.50
+  final String eqPreset;
+  final List<double> eqBands; // 6 bands: -12 .. +12 dB
+  final String spaceMode; // 'normal' | '8d' | '16d'
+  final double reverbMix; // 0 .. 100
+
+  const KodaAudioFxState({
+    this.speedMode = 'normal',
+    this.customSpeed = 1.0,
+    this.eqPreset = 'neutral',
+    this.eqBands = const [0, 0, 0, 0, 0, 0],
+    this.spaceMode = 'normal',
+    this.reverbMix = 0,
+  });
+
+  double get effectiveRate {
+    switch (speedMode) {
+      case 'slowed':
+        return 0.84;
+      case 'sped':
+        return 1.22;
+      case 'custom':
+        return customSpeed.clamp(0.65, 1.50);
+      default:
+        return 1.0;
+    }
+  }
+
+  bool get isModified =>
+      speedMode != 'normal' ||
+      eqPreset != 'neutral' ||
+      spaceMode != 'normal' ||
+      reverbMix > 0.5 ||
+      eqBands.any((b) => b.abs() > 0.1);
+
+  KodaAudioFxState copyWith({
+    String? speedMode,
+    double? customSpeed,
+    String? eqPreset,
+    List<double>? eqBands,
+    String? spaceMode,
+    double? reverbMix,
+  }) {
+    return KodaAudioFxState(
+      speedMode: speedMode ?? this.speedMode,
+      customSpeed: customSpeed ?? this.customSpeed,
+      eqPreset: eqPreset ?? this.eqPreset,
+      eqBands: eqBands ?? this.eqBands,
+      spaceMode: spaceMode ?? this.spaceMode,
+      reverbMix: reverbMix ?? this.reverbMix,
+    );
+  }
+
+  factory KodaAudioFxState.fromJson(Map<String, dynamic> j) {
+    final bands = (j['eqBands'] is List && (j['eqBands'] as List).length == 6)
+        ? (j['eqBands'] as List).map((e) => (e is num) ? e.toDouble().clamp(-12.0, 12.0) : 0.0).toList()
+        : const <double>[0, 0, 0, 0, 0, 0];
+    return KodaAudioFxState(
+      speedMode: (j['speedMode'] ?? 'normal').toString(),
+      customSpeed: (j['customSpeed'] is num) ? (j['customSpeed'] as num).toDouble().clamp(0.65, 1.50) : 1.0,
+      eqPreset: (j['eqPreset'] ?? 'neutral').toString(),
+      eqBands: bands,
+      spaceMode: (j['spaceMode'] ?? 'normal').toString(),
+      reverbMix: (j['reverbMix'] is num) ? (j['reverbMix'] as num).toDouble().clamp(0.0, 100.0) : 0.0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'speedMode': speedMode,
+        'customSpeed': customSpeed,
+        'eqPreset': eqPreset,
+        'eqBands': eqBands,
+        'spaceMode': spaceMode,
+        'reverbMix': reverbMix,
+      };
+}
+
+class KodaWaveConfig {
+  final KodaWaveMode mode;
+  final KodaWaveScenario scenario;
+  final double novelty; // 0.0 .. 1.0 (default 0.35 like Noverplay)
+  final List<String> languageRotation; // [] = auto, ['ru'], ['en'], ['ru', 'en']
+  final int antiRepeatHours; // 24h
+  final int maxPlaysPerWeek; // 2
+  final int maxArtistStreak; // 2
+  final bool noAiTracks;
+  final bool vocalOnly;
+  final bool useLikes;
+  final List<String> genres;
+  final String era;
+
+  const KodaWaveConfig({
+    this.mode = KodaWaveMode.balanced,
+    this.scenario = KodaWaveScenario.auto,
+    this.novelty = 0.35,
+    this.languageRotation = const [],
+    this.antiRepeatHours = 24,
+    this.maxPlaysPerWeek = 2,
+    this.maxArtistStreak = 2,
+    this.noAiTracks = true,
+    this.vocalOnly = false,
+    this.useLikes = true,
+    this.genres = const [],
+    this.era = 'Любая',
+  });
+
+  int get activeFilterCount {
+    int c = 0;
+    if (scenario != KodaWaveScenario.auto) c++;
+    if (mode != KodaWaveMode.balanced) c++;
+    if (languageRotation.isNotEmpty) c++;
+    if (genres.isNotEmpty) c += genres.length;
+    if (era != 'Любая') c++;
+    if (vocalOnly) c++;
+    return c;
+  }
+
+  KodaWaveConfig copyWith({
+    KodaWaveMode? mode,
+    KodaWaveScenario? scenario,
+    double? novelty,
+    List<String>? languageRotation,
+    int? antiRepeatHours,
+    int? maxPlaysPerWeek,
+    int? maxArtistStreak,
+    bool? noAiTracks,
+    bool? vocalOnly,
+    bool? useLikes,
+    List<String>? genres,
+    String? era,
+  }) {
+    return KodaWaveConfig(
+      mode: mode ?? this.mode,
+      scenario: scenario ?? this.scenario,
+      novelty: novelty ?? this.novelty,
+      languageRotation: languageRotation ?? this.languageRotation,
+      antiRepeatHours: antiRepeatHours ?? this.antiRepeatHours,
+      maxPlaysPerWeek: maxPlaysPerWeek ?? this.maxPlaysPerWeek,
+      maxArtistStreak: maxArtistStreak ?? this.maxArtistStreak,
+      noAiTracks: noAiTracks ?? this.noAiTracks,
+      vocalOnly: vocalOnly ?? this.vocalOnly,
+      useLikes: useLikes ?? this.useLikes,
+      genres: genres ?? this.genres,
+      era: era ?? this.era,
+    );
+  }
+}
+
+class KodaSettings {
+  final String themeMode; // 'system' | 'dark' | 'light'
+  final String colorPreset; // KodaColorPreset.id
+  final String miniPlayerStyle; // 'capsule' | 'standard' | 'minimal'
+  final double coverRadius; // 8 .. 24
+  final String restoreOnStart; // 'none' | 'track' | 'queue' | 'both'
+  final bool continueQueue;
+  final String doubleTapCover; // 'focus' | 'like' | 'none'
+  final bool uncensoredMode; // Ravage Антиблюр (default true!)
+  final String audioQuality; // 'eco' | 'high' | 'lossless'
+  final int crossfadeSec; // 0 .. 12
+  final bool haptics;
+  final bool uiSounds;
+  final bool ambientGlow;
+  final bool autoDownloadLikes;
+  final bool autoDownloadOnPlay;
+  final double offlineLimitGb; // 0 = unlimited
+  final bool hideNowPlaying;
+  final bool privateSession;
+  final bool allowListenTogether;
+  final double lyricFontScale; // 0.85 .. 1.30
+
+  const KodaSettings({
+    this.themeMode = 'dark',
+    this.colorPreset = 'amoled',
+    this.miniPlayerStyle = 'capsule',
+    this.coverRadius = 20,
+    this.restoreOnStart = 'both',
+    this.continueQueue = true,
+    this.doubleTapCover = 'focus',
+    this.uncensoredMode = true,
+    this.audioQuality = 'high',
+    this.crossfadeSec = 0,
+    this.haptics = true,
+    this.uiSounds = false,
+    this.ambientGlow = true,
+    this.autoDownloadLikes = false,
+    this.autoDownloadOnPlay = false,
+    this.offlineLimitGb = 0,
+    this.hideNowPlaying = false,
+    this.privateSession = false,
+    this.allowListenTogether = true,
+    this.lyricFontScale = 1.0,
+  });
+
+  KodaSettings copyWith({
+    String? themeMode,
+    String? colorPreset,
+    String? miniPlayerStyle,
+    double? coverRadius,
+    String? restoreOnStart,
+    bool? continueQueue,
+    String? doubleTapCover,
+    bool? uncensoredMode,
+    String? audioQuality,
+    int? crossfadeSec,
+    bool? haptics,
+    bool? uiSounds,
+    bool? ambientGlow,
+    bool? autoDownloadLikes,
+    bool? autoDownloadOnPlay,
+    double? offlineLimitGb,
+    bool? hideNowPlaying,
+    bool? privateSession,
+    bool? allowListenTogether,
+    double? lyricFontScale,
+  }) {
+    return KodaSettings(
+      themeMode: themeMode ?? this.themeMode,
+      colorPreset: colorPreset ?? this.colorPreset,
+      miniPlayerStyle: miniPlayerStyle ?? this.miniPlayerStyle,
+      coverRadius: coverRadius ?? this.coverRadius,
+      restoreOnStart: restoreOnStart ?? this.restoreOnStart,
+      continueQueue: continueQueue ?? this.continueQueue,
+      doubleTapCover: doubleTapCover ?? this.doubleTapCover,
+      uncensoredMode: uncensoredMode ?? this.uncensoredMode,
+      audioQuality: audioQuality ?? this.audioQuality,
+      crossfadeSec: crossfadeSec ?? this.crossfadeSec,
+      haptics: haptics ?? this.haptics,
+      uiSounds: uiSounds ?? this.uiSounds,
+      ambientGlow: ambientGlow ?? this.ambientGlow,
+      autoDownloadLikes: autoDownloadLikes ?? this.autoDownloadLikes,
+      autoDownloadOnPlay: autoDownloadOnPlay ?? this.autoDownloadOnPlay,
+      offlineLimitGb: offlineLimitGb ?? this.offlineLimitGb,
+      hideNowPlaying: hideNowPlaying ?? this.hideNowPlaying,
+      privateSession: privateSession ?? this.privateSession,
+      allowListenTogether: allowListenTogether ?? this.allowListenTogether,
+      lyricFontScale: lyricFontScale ?? this.lyricFontScale,
+    );
+  }
+
+  factory KodaSettings.fromJson(Map<String, dynamic> j) => KodaSettings(
+        themeMode: (j['themeMode'] ?? j['theme'] ?? 'dark').toString(),
+        colorPreset: (j['colorPreset'] ?? 'amoled').toString(),
+        miniPlayerStyle: (j['miniPlayerStyle'] ?? 'capsule').toString(),
+        coverRadius: (j['coverRadius'] is num) ? (j['coverRadius'] as num).toDouble().clamp(8.0, 24.0) : 20.0,
+        restoreOnStart: (j['restoreOnStart'] ?? 'both').toString(),
+        continueQueue: j['continueQueue'] != false,
+        doubleTapCover: (j['doubleTapCover'] ?? 'focus').toString(),
+        uncensoredMode: j['uncensoredMode'] != false,
+        audioQuality: (j['audioQuality'] ?? 'high').toString(),
+        crossfadeSec: (j['crossfadeSec'] is num) ? (j['crossfadeSec'] as num).round().clamp(0, 12) : 0,
+        haptics: j['haptics'] != false,
+        uiSounds: j['uiSounds'] == true,
+        ambientGlow: j['ambientGlow'] != false && j['ambient'] != false,
+        autoDownloadLikes: j['autoDownloadLikes'] == true,
+        autoDownloadOnPlay: j['autoDownloadOnPlay'] == true,
+        offlineLimitGb: (j['offlineLimitGb'] is num) ? (j['offlineLimitGb'] as num).toDouble() : 0.0,
+        hideNowPlaying: j['hideNowPlaying'] == true,
+        privateSession: j['privateSession'] == true,
+        allowListenTogether: j['allowListenTogether'] != false,
+        lyricFontScale: (j['lyricFontScale'] is num) ? (j['lyricFontScale'] as num).toDouble().clamp(0.85, 1.30) : 1.0,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'themeMode': themeMode,
+        'colorPreset': colorPreset,
+        'miniPlayerStyle': miniPlayerStyle,
+        'coverRadius': coverRadius,
+        'restoreOnStart': restoreOnStart,
+        'continueQueue': continueQueue,
+        'doubleTapCover': doubleTapCover,
+        'uncensoredMode': uncensoredMode,
+        'audioQuality': audioQuality,
+        'crossfadeSec': crossfadeSec,
+        'haptics': haptics,
+        'uiSounds': uiSounds,
+        'ambientGlow': ambientGlow,
+        'autoDownloadLikes': autoDownloadLikes,
+        'autoDownloadOnPlay': autoDownloadOnPlay,
+        'offlineLimitGb': offlineLimitGb,
+        'hideNowPlaying': hideNowPlaying,
+        'privateSession': privateSession,
+        'allowListenTogether': allowListenTogether,
+        'lyricFontScale': lyricFontScale,
+      };
+}
+
+class KodaQueueSnapshot {
+  final List<KodaTrack> tracks;
+  final int currentIndex;
+  final int positionSec;
+  final String playContext;
+  final bool shuffle;
+  final KodaRepeatMode repeatMode;
+
+  const KodaQueueSnapshot({
+    this.tracks = const [],
+    this.currentIndex = 0,
+    this.positionSec = 0,
+    this.playContext = 'Моя волна',
+    this.shuffle = false,
+    this.repeatMode = KodaRepeatMode.off,
+  });
+
+  String encode() => jsonEncode({
+        'tracks': tracks.take(80).map((t) => t.toJson()).toList(),
+        'currentIndex': currentIndex,
+        'positionSec': positionSec,
+        'playContext': playContext,
+        'shuffle': shuffle,
+        'repeatMode': repeatMode.name,
+      });
+
+  static KodaQueueSnapshot? decode(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final list = <KodaTrack>[];
+      if (m['tracks'] is List) {
+        for (final item in m['tracks'] as List) {
+          if (item is Map) list.add(KodaTrack.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+      final repStr = (m['repeatMode'] ?? 'off').toString();
+      final rep = KodaRepeatMode.values.firstWhere((e) => e.name == repStr, orElse: () => KodaRepeatMode.off);
+      return KodaQueueSnapshot(
+        tracks: list,
+        currentIndex: (m['currentIndex'] is num) ? (m['currentIndex'] as num).toInt() : 0,
+        positionSec: (m['positionSec'] is num) ? (m['positionSec'] as num).toInt() : 0,
+        playContext: (m['playContext'] ?? 'Моя волна').toString(),
+        shuffle: m['shuffle'] == true,
+        repeatMode: rep,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}

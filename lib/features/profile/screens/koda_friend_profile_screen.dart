@@ -1,0 +1,412 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import '../../../core/theme/koda_theme.dart';
+import '../../../core/ui/koda_artwork.dart';
+import '../../../core/ui/koda_halftone_wave.dart';
+import '../../../core/ui/koda_icons.dart';
+import '../../../core/ui/koda_surface.dart';
+import '../../../data/models/koda_models.dart';
+import '../../../state/koda_store.dart';
+import '../../library/screens/koda_playlist_screen.dart';
+import '../../player/widgets/koda_mini_player.dart';
+import '../../player/widgets/koda_queue_sheet.dart';
+
+class KodaFriendProfileScreen extends StatefulWidget {
+  final KodaFriend initialFriend;
+  final KodaStore store;
+  final void Function(String artistName, String picture)? onOpenArtist;
+
+  const KodaFriendProfileScreen({
+    super.key,
+    required this.initialFriend,
+    required this.store,
+    this.onOpenArtist,
+  });
+
+  @override
+  State<KodaFriendProfileScreen> createState() => _KodaFriendProfileScreenState();
+}
+
+class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
+  bool _loading = true;
+  KodaFriendProfile? _data;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final res = await widget.store.fetchFriendProfile(widget.initialFriend.tgId);
+    if (mounted) {
+      setState(() {
+        _data = res;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = KodaPalette.of(context);
+    return AnimatedBuilder(
+      animation: widget.store,
+      builder: (context, _) {
+        final d = _data;
+        final friend = d?.friend ?? widget.initialFriend;
+        final isFr = widget.store.isFriend(friend.tgId) || (d?.isFriend == true);
+        final banner = bannerThemeById(friend.bannerTheme);
+        final np = friend.nowPlaying;
+        final isLive = np != null && np.isPlaying && np.isFresh;
+        final hasCur = widget.store.currentTrack != null;
+
+        return Scaffold(
+          backgroundColor: p.bg,
+          body: Stack(
+            children: [
+              CustomScrollView(
+                physics: const BouncingScrollPhysics(),
+                slivers: [
+                  SliverAppBar(
+                    expandedHeight: 168,
+                    pinned: true,
+                    backgroundColor: p.bg,
+                    foregroundColor: p.text,
+                    leading: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: KodaTapScale(
+                        scale: 0.86,
+                        onTap: () => Navigator.of(context).pop(),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.16), width: 0.8),
+                          ),
+                          child: const Center(child: KodaVectorIcon(KodaIcon.chevronLeft, size: 20, color: Colors.white)),
+                        ),
+                      ),
+                    ),
+                    flexibleSpace: FlexibleSpaceBar(
+                      background: Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: banner.colors),
+                        ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (d != null && d.bannerUrl.isNotEmpty)
+                              KodaSmartImage(source: d.bannerUrl, fit: BoxFit.cover, memCacheWidth: 720),
+                            Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [Colors.black.withValues(alpha: 0.14), p.bg],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 76,
+                                height: 76,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: isLive ? p.liveAccent : p.borderHi,
+                                    width: isLive ? 2.4 : 1.5,
+                                  ),
+                                  color: p.surface2,
+                                ),
+                                child: ClipOval(
+                                  child: friend.avatarUrl.isNotEmpty
+                                      ? KodaSmartImage(source: friend.avatarUrl, memCacheWidth: 200)
+                                      : Center(child: KodaVectorIcon(KodaIcon.profile, size: 30, color: p.text2)),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            friend.displayName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: KodaType.section(p.text).copyWith(fontSize: 22),
+                                          ),
+                                        ),
+                                        if (friend.isVerifiedArtist) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            width: 18,
+                                            height: 18,
+                                            decoration: BoxDecoration(color: p.liveAccent, shape: BoxShape.circle),
+                                            child: const Center(child: KodaVectorIcon(KodaIcon.check, size: 11, color: Colors.black, strokeWidth: 2.5)),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    if (friend.username.isNotEmpty)
+                                      Text(friend.username, style: KodaType.caption(p.text2, size: 13.5, weight: FontWeight.w600)),
+                                    if (d?.tasteMatch != null) ...[
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: p.liveAccent.withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(999),
+                                          border: Border.all(color: p.liveAccent.withValues(alpha: 0.35), width: 0.8),
+                                        ),
+                                        child: Text(
+                                          'Совпадение вкуса · ${d!.tasteMatch}%',
+                                          style: KodaType.caption(p.liveAccent, size: 11.5, weight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (friend.bio.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(friend.bio, style: KodaType.body(p.text2, size: 13.5)),
+                          ],
+                          const SizedBox(height: 16),
+
+                          // Add / Remove Friend Button
+                          KodaTapScale(
+                            scale: 0.97,
+                            onTap: () => widget.store.toggleFriend(friend.tgId, add: !isFr),
+                            child: Container(
+                              width: double.infinity,
+                              height: 44,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: isFr ? p.surface : p.accent,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: isFr ? p.borderHi : p.accent, width: 0.8),
+                              ),
+                              child: Text(
+                                isFr ? 'В друзьях ✓' : 'Добавить в друзья',
+                                style: KodaType.title(isFr ? p.text : p.onAccent, size: 14, weight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+
+                          // Live Now Playing card
+                          if (np != null && np.isFresh) ...[
+                            const SizedBox(height: 14),
+                            KodaCard(
+                              padding: const EdgeInsets.all(12),
+                              onTap: () => widget.store.playTracks([np.toTrack()], 0, contextLabel: 'Слушает ${friend.displayName}'),
+                              child: Row(
+                                children: [
+                                  KodaCoverArt(
+                                    url: np.cover,
+                                    size: 48,
+                                    radius: 10,
+                                    fallbackArtist: np.artist,
+                                    fallbackTitle: np.title,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            if (isLive) ...[
+                                              KodaMiniWaveBars(playing: true, color: p.liveAccent, height: 10),
+                                              const SizedBox(width: 6),
+                                            ],
+                                            Text(
+                                              isLive ? 'СЕЙЧАС СЛУШАЕТ' : 'НЕДАВНО СЛУШАЛ',
+                                              style: KodaType.tabular(isLive ? p.liveAccent : p.text3, size: 10, weight: FontWeight.w700, spacing: 0.9),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(np.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 14.5)),
+                                        Text(np.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text2, size: 12)),
+                                      ],
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(color: p.surface2, shape: BoxShape.circle),
+                                    child: Center(child: KodaVectorIcon(KodaIcon.play, size: 15, color: p.text)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  if (_loading)
+                    SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: p.accent)))
+                  else if (d != null) ...[
+                    if (!d.hideFavArtists && d.favoriteArtists.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                          child: const KodaSectionHeader(title: 'Любимые исполнители'),
+                        ),
+                      ),
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: 104,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            itemCount: d.favoriteArtists.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 14),
+                            itemBuilder: (_, idx) {
+                              final a = d.favoriteArtists[idx];
+                              return KodaTapScale(
+                                onTap: () => widget.onOpenArtist?.call(a.name, a.picture),
+                                child: SizedBox(
+                                  width: 74,
+                                  child: Column(
+                                    children: [
+                                      ClipOval(
+                                        child: Container(
+                                          width: 66,
+                                          height: 66,
+                                          color: p.surface2,
+                                          child: a.picture.startsWith('http')
+                                              ? CachedNetworkImage(imageUrl: a.picture, httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 160)
+                                              : Center(child: Text(a.name.substring(0, 1).toUpperCase(), style: KodaType.title(p.text2))),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: KodaType.caption(p.text, size: 11.5, weight: FontWeight.w600)),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (!d.hidePlaylists && d.playlists.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+                          child: const KodaSectionHeader(title: 'Плейлисты'),
+                        ),
+                      ),
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: 178,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            itemCount: d.playlists.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 12),
+                            itemBuilder: (_, idx) {
+                              final pl = d.playlists[idx];
+                              return KodaTapScale(
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => KodaPlaylistScreen(
+                                      title: pl.title,
+                                      subtitle: friend.displayName,
+                                      cover: pl.cover,
+                                      initialTracks: pl.tracks,
+                                      store: widget.store,
+                                      onOpenArtist: widget.onOpenArtist,
+                                    ),
+                                  ),
+                                ),
+                                child: SizedBox(
+                                  width: 130,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      KodaCoverArt(url: pl.cover, size: 130, radius: 14),
+                                      const SizedBox(height: 6),
+                                      Text(pl.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 13.5)),
+                                      Text(pluralTracksRu(pl.tracks.length), style: KodaType.caption(p.text2, size: 11.5)),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (!d.hideLikes && d.recentLikes.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                          child: KodaSectionHeader(title: 'Любимые треки · ${d.likesCount}'),
+                        ),
+                      ),
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(10, 0, 10, hasCur ? 115 : 42),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (context, idx) {
+                              final t = d.recentLikes[idx];
+                              return KodaTrackRow(
+                                track: t,
+                                store: widget.store,
+                                onTap: () => widget.store.playTracks(d.recentLikes, idx, contextLabel: 'Любимые · ${friend.displayName}'),
+                                onMore: () => showKodaTrackActionsSheet(
+                                  context,
+                                  widget.store,
+                                  t,
+                                  onOpenArtist: widget.onOpenArtist,
+                                ),
+                              );
+                            },
+                            childCount: d.recentLikes.length,
+                          ),
+                        ),
+                      ),
+                    ] else
+                      SliverToBoxAdapter(child: SizedBox(height: hasCur ? 115 : 42)),
+                  ],
+                ],
+              ),
+              if (hasCur)
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  bottom: 14 + MediaQuery.of(context).padding.bottom,
+                  child: KodaMiniPlayer(store: widget.store, onOpenArtist: widget.onOpenArtist),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
