@@ -1169,6 +1169,7 @@ class KodaHomeScreen extends StatelessWidget {
           final nov = switch (mode) {
             KodaWaveMode.favorites => 0.14,
             KodaWaveMode.discovery => 0.80,
+            KodaWaveMode.radio => 0.48,
             KodaWaveMode.balanced => 0.45,
           };
           store.updateWaveConfig(
