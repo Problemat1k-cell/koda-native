@@ -128,12 +128,15 @@ jobs:
         shell: pwsh
         run: |
           flutter analyze --no-fatal-infos --no-fatal-warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows Release
         shell: pwsh
         run: |
           flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "KODA-Native-Windows.zip" -Force
 
       - uses: actions/upload-artifact@v4

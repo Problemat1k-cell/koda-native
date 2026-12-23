@@ -74,7 +74,7 @@ class _KodaChartsCarouselState extends State<KodaChartsCarousel> {
           title: pl.title,
           subtitle: pl.subtitle,
           cover: pl.cover,
-          initialTracks: pl.tracks.isNotEmpty ? pl.tracks : null,
+          initialTracks: pl.tracks,
           store: widget.store,
           onOpenArtist: widget.onOpenArtist,
           loader: pl.tracks.isNotEmpty
