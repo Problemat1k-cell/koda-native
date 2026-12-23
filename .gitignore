@@ -1,0 +1,30 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Generated platform shells (recreated cleanly by CI)
+/android/
+/ios/
+/windows/
+/linux/
+/macos/
+/web/
+
+# Build artifacts & archives
+*.ipa
+*.apk
+*.aab
+*.zip
+Payload/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
