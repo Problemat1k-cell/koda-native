@@ -1425,7 +1425,7 @@ class KodaApiClient {
       final k = '${t.primaryArtist.toLowerCase()}::${albName.toLowerCase()}';
       if (t.cover.startsWith('http') && seenAlb.add(k)) {
         albums.add(KodaAlbum(
-          id: 'ch_alb_${albums.length}_${t.id}',
+          dzId: 'ch_alb_${albums.length}_${t.id}',
           title: albName,
           artist: t.primaryArtist,
           cover: t.cover,

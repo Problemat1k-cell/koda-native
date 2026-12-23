@@ -272,7 +272,7 @@ class _KodaProfileEditScreenState extends State<KodaProfileEditScreen> {
                                             trailing: KodaVectorIcon(KodaIcon.plus, size: 18, color: p.lime),
                                             onTap: () => addItem(KodaShowcaseItem(
                                               type: 'album',
-                                              id: alb.id,
+                                              id: alb.ymId ?? alb.dzId ?? alb.title,
                                               title: alb.title,
                                               subtitle: alb.artist,
                                               cover: alb.cover,

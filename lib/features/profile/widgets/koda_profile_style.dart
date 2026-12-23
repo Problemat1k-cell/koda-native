@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/koda_theme.dart';
-import '../../../data/models/koda_models.dart';
 
 /// Shared styling utilities for KODA v5.3 Profile Customization:
 /// - 8 Profile Accent Color Swatches

@@ -158,7 +158,7 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
           store: store,
           onOpenArtist: widget.onOpenArtist,
           loader: () => store.api.fetchAlbumTracks(
-            KodaAlbum(id: item.id, title: item.title, artist: item.subtitle, cover: item.cover),
+            KodaAlbum(dzId: item.id, title: item.title, artist: item.subtitle, cover: item.cover),
           ),
         ),
       ),
