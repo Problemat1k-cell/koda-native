@@ -1,0 +1,1051 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import '../../../core/theme/koda_theme.dart';
+import '../../../core/ui/koda_artwork.dart';
+import '../../../core/ui/koda_icons.dart';
+import '../../../core/ui/koda_marquee.dart';
+import '../../../core/ui/koda_surface.dart';
+import '../../../data/models/koda_models.dart';
+import '../../../state/koda_store.dart';
+
+/// KODA v5.2 Cinematic Lyrics Screen (built around user's reference video):
+/// - Auto-hiding immersive chrome: top & bottom bars smoothly fade out after 3.5s of playback,
+///   leaving ONLY pure full-screen lyrics; tap anywhere to reveal controls again.
+/// - Smooth continuous progressive karaoke sweep across each line (zero jerky 2-word jumps!),
+///   plus user-selectable `Плавное караоке / Подсветка строки / Чистый текст` styles.
+/// - 3 breathing intro dots (`• • •`) before the first line / during long instrumental breaks.
+/// - Soft depth blur on inactive lines, live `Aa` customization sheet & `±0.5с` timing corrector.
+class KodaLyricsScreen extends StatefulWidget {
+  final KodaStore store;
+  const KodaLyricsScreen({super.key, required this.store});
+
+  @override
+  State<KodaLyricsScreen> createState() => _KodaLyricsScreenState();
+}
+
+class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerProviderStateMixin {
+  final ScrollController _scrollCtrl = ScrollController();
+  late final AnimationController _introPulseCtrl;
+
+  List<GlobalKey> _lineKeys = [];
+  KodaLyricsResult _result = const KodaLyricsResult();
+  String _loadedKey = '';
+  bool _loading = true;
+  int _lastActiveIdx = -1;
+  bool _userScrolled = false;
+  bool _chromeVisible = true;
+  bool _showTimingBar = false;
+  Timer? _resumeAutoTimer;
+  Timer? _autoHideTimer;
+  double? _dragFrac;
+
+  @override
+  void initState() {
+    super.initState();
+    _introPulseCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+    widget.store.positionNotifier.addListener(_onPositionTick);
+    widget.store.addListener(_onStoreChanged);
+    _loadLyrics();
+    _scheduleAutoHide();
+  }
+
+  @override
+  void dispose() {
+    _resumeAutoTimer?.cancel();
+    _autoHideTimer?.cancel();
+    _introPulseCtrl.dispose();
+    widget.store.positionNotifier.removeListener(_onPositionTick);
+    widget.store.removeListener(_onStoreChanged);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scheduleAutoHide() {
+    _autoHideTimer?.cancel();
+    if (!widget.store.settings.lyricAutoHide) {
+      if (!_chromeVisible && mounted) setState(() => _chromeVisible = true);
+      return;
+    }
+    if (!widget.store.isPlaying || _showTimingBar || _result.lines.isEmpty) return;
+    _autoHideTimer = Timer(const Duration(milliseconds: 3600), () {
+      if (!mounted) return;
+      if (widget.store.isPlaying && widget.store.settings.lyricAutoHide && !_showTimingBar) {
+        setState(() => _chromeVisible = false);
+      }
+    });
+  }
+
+  void _revealChrome({bool resetTimer = true}) {
+    if (!_chromeVisible) {
+      setState(() => _chromeVisible = true);
+    }
+    if (resetTimer) _scheduleAutoHide();
+  }
+
+  void _onStoreChanged() {
+    final cur = widget.store.currentTrack;
+    if (cur != null && cur.trackKey != _loadedKey) {
+      _loadLyrics();
+    }
+    if (!widget.store.isPlaying && !_chromeVisible) {
+      setState(() => _chromeVisible = true);
+      _autoHideTimer?.cancel();
+    } else if (widget.store.isPlaying && _chromeVisible) {
+      _scheduleAutoHide();
+    }
+  }
+
+  Future<void> _loadLyrics() async {
+    final cur = widget.store.currentTrack;
+    if (cur == null) return;
+    _loadedKey = cur.trackKey;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _result = const KodaLyricsResult();
+        _lineKeys = [];
+        _lastActiveIdx = -1;
+        _userScrolled = false;
+        _chromeVisible = true;
+      });
+    }
+    final res = await widget.store.api.fetchLyrics(cur);
+    if (!mounted || cur.trackKey != _loadedKey) return;
+    setState(() {
+      _loading = false;
+      _result = res;
+      _lineKeys = List.generate(res.lines.length, (_) => GlobalKey());
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _onPositionTick();
+      _scheduleAutoHide();
+    });
+  }
+
+  Duration _effectivePosition(Duration rawPos, String trackKey) {
+    final offMs = widget.store.lyricOffsetMs(trackKey);
+    final shifted = rawPos.inMilliseconds + offMs;
+    return Duration(milliseconds: shifted < 0 ? 0 : shifted);
+  }
+
+  int _activeIndexAt(Duration pos) {
+    if (!_result.synced || _result.lines.isEmpty) return -1;
+    int idx = -1;
+    for (int i = 0; i < _result.lines.length; i++) {
+      if (pos >= _result.lines[i].time) {
+        idx = i;
+      } else {
+        break;
+      }
+    }
+    return idx;
+  }
+
+  void _onPositionTick() {
+    final cur = widget.store.currentTrack;
+    if (!mounted || cur == null || !_result.synced || _result.lines.isEmpty) return;
+    final idx = _activeIndexAt(_effectivePosition(widget.store.positionNotifier.value, cur.trackKey));
+    if (idx != _lastActiveIdx) {
+      _lastActiveIdx = idx;
+      if (!_userScrolled && idx >= 0 && idx < _lineKeys.length) {
+        _scrollToLine(idx);
+      }
+    }
+  }
+
+  void _scrollToLine(int idx) {
+    if (idx < 0 || idx >= _lineKeys.length) return;
+    final ctx = _lineKeys[idx].currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.32,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _onUserScroll() {
+    if (!_result.synced) return;
+    _resumeAutoTimer?.cancel();
+    if (!_userScrolled) setState(() => _userScrolled = true);
+    _resumeAutoTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _userScrolled = false);
+    });
+  }
+
+  FontWeight _resolveWeight(String w) => switch (w) {
+        'regular' => FontWeight.w400,
+        'medium' => FontWeight.w500,
+        'bold' => FontWeight.w800,
+        _ => FontWeight.w600,
+      };
+
+  /// Quick live lyrics customization bottom sheet right from the Lyrics header (`Aa`)!
+  void _openLyricsStyleSheet() {
+    widget.store.hapticLight();
+    _autoHideTimer?.cancel();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return AnimatedBuilder(
+          animation: widget.store,
+          builder: (_, __) {
+            final p = KodaPalette.of(ctx);
+            final s = widget.store.settings;
+            return Container(
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                border: Border(top: BorderSide(color: p.borderHi, width: 0.8)),
+              ),
+              padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + MediaQuery.of(ctx).padding.bottom),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(color: p.text3.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(4)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text('Оформление текста', style: KodaType.section(p.text)),
+                    const SizedBox(height: 14),
+
+                    // Highlight Style: Smooth continuous / Whole line / Plain
+                    Text('Стиль подсветки', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(3.5),
+                      decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(999)),
+                      child: Row(
+                        children: [
+                          _sheetSeg(p, 'Плавная', s.lyricStyle == 'smooth', () => widget.store.updateSettings(s.copyWith(lyricStyle: 'smooth'))),
+                          _sheetSeg(p, 'Строка', s.lyricStyle == 'line', () => widget.store.updateSettings(s.copyWith(lyricStyle: 'line'))),
+                          _sheetSeg(p, 'Чистый', s.lyricStyle == 'plain', () => widget.store.updateSettings(s.copyWith(lyricStyle: 'plain'))),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Alignment
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Выравнивание', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
+                        Row(
+                          children: [
+                            KodaPill(
+                              label: 'Слева',
+                              icon: KodaIcon.alignLeft,
+                              height: 32,
+                              active: s.lyricAlign == 'left',
+                              onTap: () => widget.store.updateSettings(s.copyWith(lyricAlign: 'left')),
+                            ),
+                            const SizedBox(width: 8),
+                            KodaPill(
+                              label: 'По центру',
+                              icon: KodaIcon.alignCenter,
+                              height: 32,
+                              active: s.lyricAlign == 'center',
+                              onTap: () => widget.store.updateSettings(s.copyWith(lyricAlign: 'center')),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Weight
+                    Text('Толщина шрифта', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(3.5),
+                      decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(999)),
+                      child: Row(
+                        children: [
+                          _sheetSeg(p, 'Обычный', s.lyricWeight == 'regular', () => widget.store.updateSettings(s.copyWith(lyricWeight: 'regular'))),
+                          _sheetSeg(p, 'Средний', s.lyricWeight == 'medium', () => widget.store.updateSettings(s.copyWith(lyricWeight: 'medium'))),
+                          _sheetSeg(p, 'Плотный', s.lyricWeight == 'semibold', () => widget.store.updateSettings(s.copyWith(lyricWeight: 'semibold'))),
+                          _sheetSeg(p, 'Жирный', s.lyricWeight == 'bold', () => widget.store.updateSettings(s.copyWith(lyricWeight: 'bold'))),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Font size slider
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Размер текста', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
+                        Text('${(22 * s.lyricFontScale).round()} px', style: KodaType.monoStyle(p.lime, size: 12, weight: FontWeight.w700)),
+                      ],
+                    ),
+                    SliderTheme(
+                      data: SliderTheme.of(ctx).copyWith(activeTrackColor: p.lime, inactiveTrackColor: p.surface3, thumbColor: p.accent, trackHeight: 3),
+                      child: Slider(
+                        value: s.lyricFontScale.clamp(0.78, 1.38),
+                        min: 0.78,
+                        max: 1.38,
+                        onChanged: (v) => widget.store.updateSettings(s.copyWith(lyricFontScale: v)),
+                      ),
+                    ),
+
+                    // Inactive line blur slider
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Размытие неактивных строк', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
+                        Text('${(s.lyricInactiveBlur * 100).round()}%', style: KodaType.monoStyle(p.lime, size: 12, weight: FontWeight.w700)),
+                      ],
+                    ),
+                    SliderTheme(
+                      data: SliderTheme.of(ctx).copyWith(activeTrackColor: p.lime, inactiveTrackColor: p.surface3, thumbColor: p.accent, trackHeight: 3),
+                      child: Slider(
+                        value: s.lyricInactiveBlur.clamp(0.0, 1.0),
+                        min: 0.0,
+                        max: 1.0,
+                        onChanged: (v) => widget.store.updateSettings(s.copyWith(lyricInactiveBlur: v)),
+                      ),
+                    ),
+
+                    // Auto-hide immersive chrome switch
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Скрывать кнопки при чтении', style: KodaType.title(p.text, size: 14)),
+                              Text('Оставлять только чистый текст через 3.5 сек', style: KodaType.caption(p.text2, size: 11.5)),
+                            ],
+                          ),
+                        ),
+                        Transform.scale(
+                          scale: 0.85,
+                          child: CupertinoSwitch(
+                            value: s.lyricAutoHide,
+                            activeTrackColor: p.lime,
+                            onChanged: (v) => widget.store.updateSettings(s.copyWith(lyricAutoHide: v)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() => _scheduleAutoHide());
+  }
+
+  Widget _sheetSeg(KodaPalette p, String label, bool active, VoidCallback onTap) {
+    return Expanded(
+      child: KodaTapScale(
+        scale: 0.95,
+        onTap: () {
+          widget.store.hapticSelection();
+          onTap();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: active ? p.accent : Colors.transparent, borderRadius: BorderRadius.circular(999)),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(fontFamily: KodaType.display, fontSize: 12, fontWeight: active ? FontWeight.w700 : FontWeight.w600, color: active ? p.onAccent : p.text2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Renders a lyric line matching Video 1:
+  /// - `smooth`: fluid continuous word/character progression with soft alpha gradient (zero clunky jump!)
+  /// - `line`: crisp pure white active line, dimmed inactive lines (zero partial highlighting!)
+  /// - `plain`: uniform clean readable typography
+  Widget _buildLyricLineWidget(
+    KodaLyricLine line,
+    Duration pos,
+    bool isActive,
+    bool isPast,
+    int distanceFromActive,
+    KodaSettings s,
+    double fontSize,
+  ) {
+    final align = s.lyricAlign == 'center' ? TextAlign.center : TextAlign.left;
+    final baseStyle = TextStyle(
+      fontFamily: s.appFontFamily == 'System' ? null : s.appFontFamily,
+      fontSize: fontSize,
+      fontWeight: _resolveWeight(s.lyricWeight),
+      height: s.lyricLineHeight,
+      letterSpacing: -0.35,
+    );
+
+    Widget textWidget;
+    if (!_result.synced || s.lyricStyle == 'plain') {
+      textWidget = Text(
+        line.text,
+        textAlign: align,
+        style: baseStyle.copyWith(color: Colors.white.withValues(alpha: 0.90)),
+      );
+    } else if (!isActive) {
+      final alpha = isPast ? 0.34 : (distanceFromActive <= 1 ? 0.32 : (distanceFromActive == 2 ? 0.24 : 0.17));
+      textWidget = Text(
+        line.text,
+        textAlign: align,
+        style: baseStyle.copyWith(color: Colors.white.withValues(alpha: alpha)),
+      );
+    } else if (s.lyricStyle == 'line') {
+      textWidget = Text(
+        line.text,
+        textAlign: align,
+        style: baseStyle.copyWith(color: Colors.white),
+      );
+    } else {
+      // Smooth continuous karaoke fill across individual characters of the active line!
+      final spanMs = math.max(350, line.endTime.inMilliseconds - line.time.inMilliseconds);
+      final elapsedMs = (pos.inMilliseconds - line.time.inMilliseconds).clamp(0, spanMs);
+      final progress = (elapsedMs / spanMs).clamp(0.0, 1.0);
+      final fullText = line.text;
+      final exactCharPos = progress * fullText.length;
+      final solidCount = exactCharPos.floor().clamp(0, fullText.length);
+      final fracChar = exactCharPos - solidCount;
+
+      final spans = <InlineSpan>[];
+      if (solidCount > 0) {
+        spans.add(TextSpan(
+          text: fullText.substring(0, solidCount),
+          style: baseStyle.copyWith(color: Colors.white),
+        ));
+      }
+      if (solidCount < fullText.length) {
+        // Soft transitional character between sung and unsung (eliminates jerky word jump!)
+        final transAlpha = (0.42 + 0.58 * fracChar).clamp(0.42, 1.0);
+        spans.add(TextSpan(
+          text: fullText.substring(solidCount, solidCount + 1),
+          style: baseStyle.copyWith(color: Colors.white.withValues(alpha: transAlpha)),
+        ));
+        if (solidCount + 1 < fullText.length) {
+          spans.add(TextSpan(
+            text: fullText.substring(solidCount + 1),
+            style: baseStyle.copyWith(color: Colors.white.withValues(alpha: 0.42)),
+          ));
+        }
+      }
+      textWidget = RichText(textAlign: align, text: TextSpan(children: spans));
+    }
+
+    // Soft Apple Music / Dotify depth blur on distant inactive lines
+    if (_result.synced && !isActive && s.lyricStyle != 'plain' && s.lyricInactiveBlur > 0.02) {
+      final sigma = (distanceFromActive.clamp(1, 3) * 0.85 * s.lyricInactiveBlur).clamp(0.0, 3.0);
+      if (sigma > 0.25) {
+        textWidget = ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: textWidget,
+        );
+      }
+    }
+
+    return SizedBox(width: double.infinity, child: textWidget);
+  }
+
+  /// 3 breathing dots during instrumental intro (exact match to 00:00 of Video 1!)
+  Widget _buildIntroDots(bool centered) {
+    return AnimatedBuilder(
+      animation: _introPulseCtrl,
+      builder: (_, __) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 22),
+          child: Row(
+            mainAxisAlignment: centered ? MainAxisAlignment.center : MainAxisAlignment.start,
+            children: List.generate(3, (i) {
+              final phase = (_introPulseCtrl.value * 2 * math.pi) - i * 0.85;
+              final wave = 0.5 + 0.5 * math.sin(phase);
+              final alpha = 0.28 + 0.68 * wave;
+              final sz = 9.0 + 2.5 * wave;
+              return Container(
+                width: sz,
+                height: sz,
+                margin: const EdgeInsets.only(right: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: alpha),
+                  shape: BoxShape.circle,
+                ),
+              );
+            }),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.store,
+      builder: (context, _) {
+        final track = widget.store.currentTrack;
+        if (track == null) return const Scaffold(backgroundColor: Colors.black);
+
+        final s = widget.store.settings;
+        final tint = widget.store.dynamicTrackTint;
+        final fontSize = 22.0 * s.lyricFontScale;
+        final offMs = widget.store.lyricOffsetMs(track.trackKey);
+        final offSecStr = '${offMs > 0 ? '+' : ''}${(offMs / 1000.0).toStringAsFixed(1)}с';
+        final topPad = MediaQuery.of(context).padding.top;
+        final bottomPad = MediaQuery.of(context).padding.bottom;
+        final centered = s.lyricAlign == 'center';
+
+        return Scaffold(
+          backgroundColor: const Color(0xFF060608),
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Rich warm album-tinted blurred backdrop (exact cinematic feel from Video 1!)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 520),
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0, -0.25),
+                    radius: 1.25,
+                    colors: [
+                      tint.withValues(alpha: 0.34),
+                      tint.withValues(alpha: 0.14),
+                      const Color(0xFF070709),
+                    ],
+                  ),
+                ),
+              ),
+              if (track.cover.startsWith('http'))
+                Opacity(
+                  opacity: 0.24,
+                  child: ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 72, sigmaY: 72),
+                    child: CachedNetworkImage(
+                      imageUrl: track.cover,
+                      httpHeaders: kKodaImageHeaders,
+                      fit: BoxFit.cover,
+                      memCacheWidth: 140,
+                      errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.36),
+                      Colors.black.withValues(alpha: 0.56),
+                      Colors.black.withValues(alpha: 0.82),
+                    ],
+                  ),
+                ),
+              ),
+
+              // ==================== FULL-SCREEN LYRICS BODY (ALWAYS FILLS ENTIRE SCREEN!) ====================
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () {
+                    if (_chromeVisible && s.lyricAutoHide && widget.store.isPlaying && !_showTimingBar) {
+                      setState(() => _chromeVisible = false);
+                    } else {
+                      _revealChrome();
+                    }
+                  },
+                  onLongPress: _openLyricsStyleSheet,
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator(color: kKodaLime))
+                      : _result.lines.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 32),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    KodaVectorIcon(KodaIcon.lyrics, size: 38, color: Colors.white.withValues(alpha: 0.32)),
+                                    const SizedBox(height: 14),
+                                    const Text('Текст пока недоступен', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white)),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Для этого трека ещё нет синхронизированных слов',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.55)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : ShaderMask(
+                              shaderCallback: (rect) => const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+                                stops: [0.0, 0.11, 0.87, 1.0],
+                              ).createShader(rect),
+                              blendMode: BlendMode.dstIn,
+                              child: NotificationListener<UserScrollNotification>(
+                                onNotification: (_) {
+                                  _onUserScroll();
+                                  return false;
+                                },
+                                child: ValueListenableBuilder<Duration>(
+                                  valueListenable: widget.store.positionNotifier,
+                                  builder: (_, rawPos, __) {
+                                    final pos = _effectivePosition(rawPos, track.trackKey);
+                                    final activeIdx = _activeIndexAt(pos);
+                                    final inIntro = _result.synced && activeIdx == -1;
+
+                                    return SingleChildScrollView(
+                                      controller: _scrollCtrl,
+                                      physics: const BouncingScrollPhysics(),
+                                      padding: EdgeInsets.fromLTRB(
+                                        26,
+                                        topPad + (_chromeVisible ? 88 : 54),
+                                        26,
+                                        bottomPad + (_chromeVisible ? 154 : 84),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                                        children: [
+                                          if (inIntro) _buildIntroDots(centered),
+                                          ...List.generate(_result.lines.length, (idx) {
+                                            final line = _result.lines[idx];
+                                            final isAct = !_result.synced || idx == activeIdx;
+                                            final isPast = _result.synced && idx < activeIdx;
+                                            final dist = activeIdx < 0 ? idx + 1 : (idx - activeIdx).abs();
+                                            return GestureDetector(
+                                              key: _lineKeys[idx],
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: _result.synced
+                                                  ? () {
+                                                      widget.store.hapticSelection();
+                                                      setState(() => _userScrolled = false);
+                                                      final seekMs = (line.time.inMilliseconds - offMs).clamp(0, 3600000);
+                                                      widget.store.seekTo(Duration(milliseconds: seekMs));
+                                                      if (!widget.store.isPlaying) widget.store.togglePlayPause();
+                                                      _scheduleAutoHide();
+                                                    }
+                                                  : () => _revealChrome(),
+                                              child: Padding(
+                                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                                child: AnimatedScale(
+                                                  scale: isAct ? 1.0 : 0.965,
+                                                  alignment: centered ? Alignment.center : Alignment.centerLeft,
+                                                  duration: const Duration(milliseconds: 240),
+                                                  curve: Curves.easeOutCubic,
+                                                  child: _buildLyricLineWidget(line, pos, isAct, isPast, dist, s, fontSize),
+                                                ),
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                ),
+              ),
+
+              // ==================== AUTO-HIDING TOP BAR (CLEAN PILL — ZERO CLIPPED TEXT!) ====================
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  ignoring: !_chromeVisible,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 340),
+                    curve: Curves.easeOutCubic,
+                    opacity: _chromeVisible ? 1.0 : 0.0,
+                    child: Container(
+                      padding: EdgeInsets.fromLTRB(16, topPad + 8, 16, 10),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.black.withValues(alpha: 0.72), Colors.transparent],
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              KodaTapScale(
+                                scale: 0.86,
+                                onTap: () => Navigator.of(context).pop(),
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.10), shape: BoxShape.circle),
+                                  child: const Center(child: KodaVectorIcon(KodaIcon.chevronDown, size: 19, color: Colors.white)),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              // Centered Track Pill (matches Video 1 header pill cleanly!)
+                              Expanded(
+                                child: Container(
+                                  height: 44,
+                                  padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 0.7),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      KodaCoverArt(
+                                        url: track.cover,
+                                        size: 34,
+                                        radius: 8,
+                                        fallbackArtist: track.primaryArtist,
+                                        fallbackTitle: track.title,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            KodaMarqueeText(
+                                              text: track.title,
+                                              gap: 28,
+                                              velocity: 26,
+                                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
+                                            ),
+                                            Text(
+                                              track.artistsDisplay,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(fontSize: 11.5, color: Colors.white.withValues(alpha: 0.60)),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              if (_result.synced) ...[
+                                KodaTapScale(
+                                  scale: 0.88,
+                                  onTap: () {
+                                    widget.store.hapticSelection();
+                                    setState(() => _showTimingBar = !_showTimingBar);
+                                    if (_showTimingBar) {
+                                      _autoHideTimer?.cancel();
+                                    } else {
+                                      _scheduleAutoHide();
+                                    }
+                                  },
+                                  child: Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: (_showTimingBar || offMs != 0)
+                                          ? kKodaLime.withValues(alpha: 0.20)
+                                          : Colors.white.withValues(alpha: 0.10),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Center(
+                                      child: KodaVectorIcon(
+                                        KodaIcon.clock,
+                                        size: 16.5,
+                                        color: (_showTimingBar || offMs != 0) ? kKodaLime : Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              KodaTapScale(
+                                scale: 0.88,
+                                onTap: _openLyricsStyleSheet,
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.10), shape: BoxShape.circle),
+                                  child: const Text('Aa', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          if (_showTimingBar && _result.synced)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Container(
+                                height: 38,
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.8),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Text('Сдвиг текста', style: KodaType.caption(Colors.white70, size: 12)),
+                                    const Spacer(),
+                                    _offsetStepBtn('-0.5с', () => widget.store.adjustLyricOffset(track.trackKey, -500)),
+                                    const SizedBox(width: 6),
+                                    GestureDetector(
+                                      onTap: offMs == 0 ? null : () => widget.store.adjustLyricOffset(track.trackKey, -offMs),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                                        child: Text(offSecStr, style: KodaType.monoStyle(offMs != 0 ? kKodaLime : Colors.white, size: 12, weight: FontWeight.w700)),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _offsetStepBtn('+0.5с', () => widget.store.adjustLyricOffset(track.trackKey, 500)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Return-to-active-line button when manually scrolled
+              if (_userScrolled && _result.synced && _lastActiveIdx >= 0)
+                Positioned(
+                  bottom: bottomPad + (_chromeVisible ? 136 : 26),
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: KodaTapScale(
+                      onTap: () {
+                        setState(() => _userScrolled = false);
+                        _scrollToLine(_lastActiveIdx);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.78),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                        ),
+                        child: const Text('К текущей строке', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // ==================== AUTO-HIDING BOTTOM SCRUBBER + TRANSPORT ====================
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  ignoring: !_chromeVisible,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 340),
+                    curve: Curves.easeOutCubic,
+                    opacity: _chromeVisible ? 1.0 : 0.0,
+                    child: Container(
+                      padding: EdgeInsets.fromLTRB(22, 18, 22, bottomPad + 14),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [Colors.black.withValues(alpha: 0.82), Colors.transparent],
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ValueListenableBuilder<Duration>(
+                            valueListenable: widget.store.positionNotifier,
+                            builder: (_, pos, __) {
+                              final durSec = widget.store.durationNotifier.value.inSeconds > 0
+                                  ? widget.store.durationNotifier.value.inSeconds
+                                  : (track.duration > 0 ? track.duration : 1);
+                              final frac = _dragFrac ?? (pos.inSeconds / durSec).clamp(0.0, 1.0);
+                              return Column(
+                                children: [
+                                  LayoutBuilder(
+                                    builder: (_, cons) {
+                                      final w = cons.maxWidth;
+                                      return GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onHorizontalDragStart: (_) => _autoHideTimer?.cancel(),
+                                        onHorizontalDragUpdate: (d) => setState(() => _dragFrac = (d.localPosition.dx / w).clamp(0.0, 1.0)),
+                                        onHorizontalDragEnd: (_) {
+                                          final f = _dragFrac;
+                                          setState(() => _dragFrac = null);
+                                          if (f != null) widget.store.seekTo(Duration(seconds: (f * durSec).round()));
+                                          _scheduleAutoHide();
+                                        },
+                                        onTapDown: (d) {
+                                          final f = (d.localPosition.dx / w).clamp(0.0, 1.0);
+                                          widget.store.seekTo(Duration(seconds: (f * durSec).round()));
+                                          _scheduleAutoHide();
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 10),
+                                          child: ClipRRect(
+                                            borderRadius: BorderRadius.circular(999),
+                                            child: LinearProgressIndicator(
+                                              value: frac,
+                                              minHeight: 3.5,
+                                              backgroundColor: Colors.white.withValues(alpha: 0.16),
+                                              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(formatDurationSec((frac * durSec).round()), style: KodaType.monoStyle(Colors.white54, size: 11)),
+                                      Text(formatDurationSec(durSec), style: KodaType.monoStyle(Colors.white54, size: 11)),
+                                    ],
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              KodaTapScale(
+                                scale: 0.86,
+                                onTap: () {
+                                  widget.store.cycleRepeatMode();
+                                  _scheduleAutoHide();
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: KodaVectorIcon(
+                                    widget.store.repeatMode == KodaRepeatMode.one ? KodaIcon.repeatOne : KodaIcon.repeat,
+                                    size: 19,
+                                    color: widget.store.repeatMode != KodaRepeatMode.off ? Colors.white : Colors.white38,
+                                  ),
+                                ),
+                              ),
+                              KodaTapScale(
+                                scale: 0.86,
+                                onTap: () {
+                                  widget.store.previousTrack();
+                                  _scheduleAutoHide();
+                                },
+                                child: const Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: KodaVectorIcon(KodaIcon.prev, size: 24, color: Colors.white),
+                                ),
+                              ),
+                              KodaTapScale(
+                                scale: 0.90,
+                                onTap: () {
+                                  widget.store.togglePlayPause();
+                                  _scheduleAutoHide();
+                                },
+                                child: Container(
+                                  width: 52,
+                                  height: 52,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.18), width: 0.9),
+                                  ),
+                                  child: Center(
+                                    child: KodaVectorIcon(
+                                      widget.store.isPlaying ? KodaIcon.pause : KodaIcon.play,
+                                      size: 22,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              KodaTapScale(
+                                scale: 0.86,
+                                onTap: () {
+                                  widget.store.nextTrack(userInitiated: true);
+                                  _scheduleAutoHide();
+                                },
+                                child: const Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: KodaVectorIcon(KodaIcon.next, size: 24, color: Colors.white),
+                                ),
+                              ),
+                              KodaTapScale(
+                                scale: 0.86,
+                                onTap: () {
+                                  widget.store.toggleShuffle();
+                                  _scheduleAutoHide();
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: KodaVectorIcon(
+                                    KodaIcon.shuffle,
+                                    size: 19,
+                                    color: widget.store.shuffle ? Colors.white : Colors.white38,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _offsetStepBtn(String label, VoidCallback onTap) {
+    return KodaTapScale(
+      scale: 0.90,
+      onTap: onTap,
+      child: Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
+        child: Text(label, style: KodaType.monoStyle(Colors.white, size: 11, weight: FontWeight.w700)),
+      ),
+    );
+  }
+}
