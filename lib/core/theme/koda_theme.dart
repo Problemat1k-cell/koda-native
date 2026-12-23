@@ -520,15 +520,6 @@ ThemeData buildKodaTheme(KodaPalette p, {String? fontFamily}) {
       elevation: 0,
       scrolledUnderElevation: 0,
     ),
-    pageTransitionsTheme: const PageTransitionsTheme(
-      builders: {
-        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
-        TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
-      },
-    ),
     splashFactory: NoSplash.splashFactory,
     highlightColor: Colors.transparent,
   );

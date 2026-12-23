@@ -16,7 +16,6 @@ import '../../stats/screens/koda_stats_screen.dart';
 import '../../studio/screens/koda_artist_studio_screen.dart';
 import '../../taste/screens/koda_taste_screen.dart';
 import 'koda_friend_profile_screen.dart';
-import '../../library/screens/koda_playlist_screen.dart';
 import '../widgets/koda_profile_style.dart';
 import 'koda_profile_edit_screen.dart';
 
