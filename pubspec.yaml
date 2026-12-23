@@ -1,0 +1,54 @@
+name: koda_native
+description: KODA Music v5.2 — Independent Hi-Fi Audio Engine, Infinite Wave 4.0 & Modular Studio
+publish_to: 'none'
+version: 5.2.0+14
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.0
+  just_audio: ^0.10.6
+  just_audio_windows_plus: ^0.5.7
+  audio_service: ^0.18.19
+  audio_session: ^0.2.0
+  cached_network_image: ^4.1.2
+  shared_preferences: ^2.3.0
+  path_provider: ^2.1.0
+  url_launcher: ^6.3.0
+  image_picker: ^1.2.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon.png
+    - assets/logo_k_mask.png
+  fonts:
+    - family: KodaDisplay
+      fonts:
+        - asset: assets/fonts/KodaDisplay-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/KodaDisplay-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/KodaDisplay-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/KodaDisplay-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/KodaDisplay-ExtraBold.ttf
+          weight: 800
+    - family: KodaMono
+      fonts:
+        - asset: assets/fonts/KodaMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/KodaMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/KodaMono-Bold.ttf
+          weight: 700
