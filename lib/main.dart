@@ -102,3 +102,16 @@ class KodaApp extends StatelessWidget {
     );
   }
 }
+
+class _KodaDesktopScrollBehavior extends MaterialScrollBehavior {
+  const _KodaDesktopScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.unknown,
+      };
+}

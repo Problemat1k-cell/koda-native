@@ -476,6 +476,7 @@ class _KodaShellState extends State<KodaShell> {
         final s = store.settings;
         final needsOnboarding = store.needsOnboarding;
         final hasCur = store.currentTrack != null;
+        final mq = MediaQuery.of(context);
         final isDesktopLayout = mq.size.width >= 860.0;
 
         if (isDesktopLayout && !needsOnboarding) {
@@ -525,7 +526,6 @@ class _KodaShellState extends State<KodaShell> {
             ],
           );
         }
-        final mq = MediaQuery.of(context);
         final bottomPad = mq.padding.bottom;
         final keyboardOpen = mq.viewInsets.bottom > 80.0;
         final isCollapsed = _dockCollapsed && hasCur && s.dockAutoCollapse && !keyboardOpen;
