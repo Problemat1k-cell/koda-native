@@ -1,0 +1,27 @@
+workflows:
+  ios-ipa:
+    name: KODA Native v5.7.0 iOS (.ipa)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      flutter: stable
+      xcode: latest
+    scripts:
+      - name: Generate iOS shell & apply KODA v5.7.0 Real-Time DSP bridge
+        script: |
+          flutter create --org com.koda --project-name koda_native --platforms=ios .
+          python3 scripts/patch_ios.py
+          flutter pub get
+          dart run flutter_launcher_icons -f icons_ios.yaml
+      - name: Analyze & Unit Tests
+        script: |
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+      - name: Build unsigned iOS IPA
+        script: |
+          flutter build ios --release --no-codesign
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qr KODA-Native-iOS.ipa Payload
+    artifacts:
+      - KODA-Native-iOS.ipa

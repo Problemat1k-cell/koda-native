@@ -1,0 +1,1020 @@
+import os
+import re
+import shutil
+
+kt_root = "android/app/src/main/kotlin"
+if os.path.exists(kt_root):
+    old_pkg_dir = os.path.join(kt_root, "com", "koda", "koda_native")
+    if os.path.exists(old_pkg_dir):
+        shutil.rmtree(old_pkg_dir)
+    new_pkg_dir = os.path.join(kt_root, "com", "koda", "player")
+    os.makedirs(new_pkg_dir, exist_ok=True)
+
+    kt_code = """package com.koda.player
+
+import android.content.Intent
+import android.media.audiofx.EnvironmentalReverb
+import android.media.audiofx.PresetReverb
+import android.media.audiofx.Virtualizer
+import android.os.Build
+import android.os.Bundle
+import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : AudioServiceActivity() {
+    companion object {
+        @Volatile
+        var systemChannel: MethodChannel? = null
+        @Volatile
+        var pendingAction: String? = null
+
+        fun dispatchWidgetOrShortcutAction(action: String) {
+            pendingAction = action
+            systemChannel?.let { ch ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    ch.invokeMethod("onSystemAction", action)
+                }
+            }
+        }
+    }
+
+    private var attachedSessionId: Int = -1
+    private var envReverb: EnvironmentalReverb? = null
+    private var presetReverb: PresetReverb? = null
+    private var virtualizer: Virtualizer? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableMaxRefreshRate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableMaxRefreshRate()
+    }
+
+    private fun enableMaxRefreshRate() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+                val modes = disp?.supportedModes ?: return
+                val cur = disp.mode
+                val best = modes
+                    .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                    .maxByOrNull { it.refreshRate } ?: return
+                val params = window.attributes
+                if (params.preferredDisplayModeId != best.modeId) {
+                    params.preferredDisplayModeId = best.modeId
+                    window.attributes = params
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        handleIncomingIntent(intent)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.koda.player/fx")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setAudioDsp") {
+                    val sessionId = (call.argument<Int>("sessionId")) ?: 0
+                    val reverbMix = (call.argument<Double>("reverbMix")) ?: 0.0
+                    val spaceMode = (call.argument<String>("spaceMode")) ?: "normal"
+                    applyNativeAudioFx(sessionId, reverbMix, spaceMode)
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+
+        val sysCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.koda.player/system")
+        systemChannel = sysCh
+        sysCh.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialAction" -> {
+                    val act = pendingAction
+                    pendingAction = null
+                    result.success(act)
+                }
+                "updateWidget" -> {
+                    val title = call.argument<String>("title") ?: "Моя волна"
+                    val artist = call.argument<String>("artist") ?: "KODA Music"
+                    val cover = call.argument<String>("cover") ?: ""
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                    @Suppress("UNCHECKED_CAST")
+                    val recent = call.argument<List<Map<String, Any>>>("recent") ?: emptyList()
+                    val recentCovers = recent.take(4).map { (it["cover"] as? String) ?: "" }
+                    KodaWidgetProvider.saveAndUpdate(applicationContext, title, artist, cover, isPlaying, recentCovers)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val act = intent?.getStringExtra("koda_action")
+            ?: intent?.data?.host
+            ?: return
+        if (act.isNotEmpty()) {
+            dispatchWidgetOrShortcutAction(act)
+        }
+    }
+
+    private fun releaseFx() {
+        try { envReverb?.release() } catch (_: Throwable) {}
+        try { presetReverb?.release() } catch (_: Throwable) {}
+        try { virtualizer?.release() } catch (_: Throwable) {}
+        envReverb = null
+        presetReverb = null
+        virtualizer = null
+        attachedSessionId = -1
+    }
+
+    private fun ensureAttached(sessionId: Int) {
+        if (sessionId <= 0 || sessionId == attachedSessionId) return
+        releaseFx()
+        attachedSessionId = sessionId
+        try {
+            envReverb = EnvironmentalReverb(0, sessionId)
+        } catch (_: Throwable) {
+            envReverb = null
+            try {
+                presetReverb = PresetReverb(0, sessionId)
+            } catch (_: Throwable) {
+                presetReverb = null
+            }
+        }
+        try {
+            virtualizer = Virtualizer(0, sessionId)
+        } catch (_: Throwable) {
+            virtualizer = null
+        }
+    }
+
+    private fun applyNativeAudioFx(sessionId: Int, reverbMix: Double, spaceMode: String) {
+        ensureAttached(sessionId)
+        val mix = reverbMix.coerceIn(0.0, 100.0)
+        val enableRev = mix > 1.0
+
+        try {
+            val env = envReverb
+            if (env != null) {
+                env.enabled = enableRev
+                if (enableRev) {
+                    val norm = (mix / 100.0)
+                    val roomMb = (-2400 + (norm * 2300)).toInt().coerceIn(-3000, 0).toShort()
+                    val reverbMb = (-1600 + (norm * 2800)).toInt().coerceIn(-2000, 1400).toShort()
+                    val decayMs = (700 + (norm * 4200)).toInt().coerceIn(500, 6000)
+                    env.roomLevel = roomMb
+                    env.reverbLevel = reverbMb
+                    env.decayTime = decayMs
+                    env.diffusion = 1000
+                    env.density = 1000
+                }
+            } else {
+                val pr = presetReverb
+                if (pr != null) {
+                    pr.enabled = enableRev
+                    if (enableRev) {
+                        pr.preset = when {
+                            mix < 35.0 -> PresetReverb.PRESET_MEDIUMROOM
+                            mix < 70.0 -> PresetReverb.PRESET_LARGEHALL
+                            else -> PresetReverb.PRESET_PLATE
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+
+        try {
+            val virt = virtualizer
+            if (virt != null) {
+                val strength: Short = when (spaceMode) {
+                    "8d" -> 700
+                    "16d" -> 1000
+                    else -> 0
+                }
+                virt.enabled = strength > 0
+                if (strength > 0 && virt.strengthSupported) {
+                    virt.setStrength(strength)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    override fun onDestroy() {
+        systemChannel = null
+        releaseFx()
+        super.onDestroy()
+    }
+}
+"""
+    with open(os.path.join(new_pkg_dir, "MainActivity.kt"), "w", encoding="utf-8") as f:
+        f.write(kt_code)
+
+    widget_kt = """package com.koda.player
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.widget.RemoteViews
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+class KodaWidgetProvider : AppWidgetProvider() {
+    companion object {
+        private const val PREFS = "koda_widget_prefs"
+        private const val ACTION_PREV = "com.koda.player.WIDGET_PREV"
+        private const val ACTION_TOGGLE = "com.koda.player.WIDGET_TOGGLE"
+        private const val ACTION_NEXT = "com.koda.player.WIDGET_NEXT"
+        private val executor = Executors.newSingleThreadExecutor()
+
+        fun saveAndUpdate(
+            context: Context,
+            title: String,
+            artist: String,
+            coverUrl: String,
+            isPlaying: Boolean,
+            recentCovers: List<String> = emptyList()
+        ) {
+            val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val prevMain = sp.getString("cover", "") ?: ""
+            val ed = sp.edit()
+                .putString("title", title)
+                .putString("artist", artist)
+                .putString("cover", coverUrl)
+                .putBoolean("isPlaying", isPlaying)
+            for (i in 0 until 4) {
+                if (i < recentCovers.size) {
+                    ed.putString("recent_cover_$i", recentCovers[i])
+                }
+            }
+            ed.apply()
+
+            refreshAllWidgets(context)
+
+            executor.execute {
+                var changed = false
+                val mainFile = File(context.filesDir, "koda_widget_cover.png")
+                if (coverUrl.startsWith("http") && (coverUrl != prevMain || !mainFile.exists())) {
+                    if (downloadRoundedToFile(coverUrl, mainFile, 220, 34f)) {
+                        changed = true
+                    }
+                }
+                for (i in 0 until minOf(4, recentCovers.size)) {
+                    val rc = recentCovers[i]
+                    val rf = File(context.filesDir, "koda_recent_$i.png")
+                    val cachedUrl = sp.getString("recent_dl_$i", "") ?: ""
+                    if (rc.startsWith("http") && (rc != cachedUrl || !rf.exists())) {
+                        if (downloadRoundedToFile(rc, rf, 180, 28f)) {
+                            sp.edit().putString("recent_dl_$i", rc).apply()
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) {
+                    refreshAllWidgets(context)
+                }
+            }
+        }
+
+        fun refreshAllWidgets(context: Context) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val title = sp.getString("title", "Моя волна") ?: "Моя волна"
+            val artist = sp.getString("artist", "KODA Music") ?: "KODA Music"
+            val isPlaying = sp.getBoolean("isPlaying", false)
+
+            // 1. Update 4x1 Player Bar widgets
+            val barIds = mgr.getAppWidgetIds(ComponentName(context, KodaWidgetProvider::class.java))
+            if (barIds.isNotEmpty()) {
+                val views = buildBarViews(context, title, artist, isPlaying)
+                for (id in barIds) mgr.updateAppWidget(id, views)
+            }
+
+            // 2. Update 2x2 Continue Square widgets (Yandex Music style!)
+            val contIds = mgr.getAppWidgetIds(ComponentName(context, KodaContinueWidgetProvider::class.java))
+            if (contIds.isNotEmpty()) {
+                val views = buildContinueViews(context, title, artist)
+                for (id in contIds) mgr.updateAppWidget(id, views)
+            }
+
+            // 3. Update 4x2 Recent 4-Cover Shelf widgets (Yandex Music style!)
+            val recIds = mgr.getAppWidgetIds(ComponentName(context, KodaRecentWidgetProvider::class.java))
+            if (recIds.isNotEmpty()) {
+                val views = buildRecentViews(context)
+                for (id in recIds) mgr.updateAppWidget(id, views)
+            }
+        }
+
+        private fun loadDiskBitmap(context: Context, name: String): Bitmap? {
+            val f = File(context.filesDir, name)
+            if (!f.exists()) return null
+            return try { BitmapFactory.decodeFile(f.absolutePath) } catch (_: Throwable) { null }
+        }
+
+        private fun activityPi(context: Context, action: String, code: Int): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                putExtra("koda_action", action)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            return PendingIntent.getActivity(
+                context, code, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun broadcastPi(context: Context, action: String, code: Int): PendingIntent {
+            val intent = Intent(context, KodaWidgetProvider::class.java).apply {
+                this.action = action
+            }
+            return PendingIntent.getBroadcast(
+                context, code, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun buildBarViews(context: Context, title: String, artist: String, isPlaying: Boolean): RemoteViews {
+            val res = context.resources
+            val pkg = context.packageName
+            val views = RemoteViews(pkg, res.getIdentifier("koda_widget", "layout", pkg))
+
+            views.setTextViewText(res.getIdentifier("koda_w_title", "id", pkg), title)
+            views.setTextViewText(res.getIdentifier("koda_w_artist", "id", pkg), artist)
+
+            val playIconName = if (isPlaying) "ic_w_pause" else "ic_w_play"
+            views.setImageViewResource(res.getIdentifier("koda_w_play", "id", pkg), res.getIdentifier(playIconName, "drawable", pkg))
+
+            val coverId = res.getIdentifier("koda_w_cover", "id", pkg)
+            val bmp = loadDiskBitmap(context, "koda_widget_cover.png")
+            if (bmp != null) {
+                views.setImageViewBitmap(coverId, bmp)
+            } else {
+                views.setImageViewResource(coverId, res.getIdentifier("ic_w_cover_placeholder", "drawable", pkg))
+            }
+
+            views.setOnClickPendingIntent(res.getIdentifier("koda_w_root", "id", pkg), activityPi(context, "open_player", 10))
+            views.setOnClickPendingIntent(res.getIdentifier("koda_w_prev", "id", pkg), broadcastPi(context, ACTION_PREV, 11))
+            views.setOnClickPendingIntent(res.getIdentifier("koda_w_play", "id", pkg), broadcastPi(context, ACTION_TOGGLE, 12))
+            views.setOnClickPendingIntent(res.getIdentifier("koda_w_next", "id", pkg), broadcastPi(context, ACTION_NEXT, 13))
+            return views
+        }
+
+        private fun buildContinueViews(context: Context, title: String, artist: String): RemoteViews {
+            val res = context.resources
+            val pkg = context.packageName
+            val views = RemoteViews(pkg, res.getIdentifier("koda_widget_continue", "layout", pkg))
+
+            views.setTextViewText(res.getIdentifier("koda_wc_title", "id", pkg), title)
+            views.setTextViewText(res.getIdentifier("koda_wc_artist", "id", pkg), artist)
+
+            val coverId = res.getIdentifier("koda_wc_cover", "id", pkg)
+            val bmp = loadDiskBitmap(context, "koda_widget_cover.png")
+            if (bmp != null) {
+                views.setImageViewBitmap(coverId, bmp)
+            } else {
+                views.setImageViewResource(coverId, res.getIdentifier("ic_w_cover_placeholder", "drawable", pkg))
+            }
+
+            views.setOnClickPendingIntent(res.getIdentifier("koda_wc_root", "id", pkg), activityPi(context, "open_player", 20))
+            return views
+        }
+
+        private fun buildRecentViews(context: Context): RemoteViews {
+            val res = context.resources
+            val pkg = context.packageName
+            val views = RemoteViews(pkg, res.getIdentifier("koda_widget_recent", "layout", pkg))
+            val placeholder = res.getIdentifier("ic_w_cover_placeholder", "drawable", pkg)
+            val mainBmp = loadDiskBitmap(context, "koda_widget_cover.png")
+
+            for (i in 0 until 4) {
+                val imgId = res.getIdentifier("koda_wr_c$i", "id", pkg)
+                val bmp = loadDiskBitmap(context, "koda_recent_$i.png") ?: (if (i == 0) mainBmp else null)
+                if (bmp != null) {
+                    views.setImageViewBitmap(imgId, bmp)
+                } else {
+                    views.setImageViewResource(imgId, placeholder)
+                }
+                views.setOnClickPendingIntent(imgId, activityPi(context, "recent_$i", 30 + i))
+            }
+            views.setOnClickPendingIntent(res.getIdentifier("koda_wr_root", "id", pkg), activityPi(context, "open_player", 35))
+            return views
+        }
+
+        private fun downloadRoundedToFile(urlStr: String, dst: File, sizePx: Int, radiusPx: Float): Boolean {
+            return try {
+                var currentUrl = urlStr
+                var conn: HttpURLConnection? = null
+                for (hops in 0 until 5) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6000
+                        readTimeout = 6000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                        setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    }
+                    val code = c.responseCode
+                    if (code in 300..308) {
+                        val loc = c.getHeaderField("Location")
+                        c.disconnect()
+                        if (loc.isNullOrEmpty()) return false
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                    } else {
+                        conn = c
+                        break
+                    }
+                }
+                val finalConn = conn ?: return false
+                val raw = finalConn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return false
+                finalConn.disconnect()
+
+                val minSide = minOf(raw.width, raw.height)
+                val xOff = (raw.width - minSide) / 2
+                val yOff = (raw.height - minSide) / 2
+                val cropped = Bitmap.createBitmap(raw, xOff, yOff, minSide, minSide)
+                val scaled = Bitmap.createScaledBitmap(cropped, sizePx, sizePx, true)
+                val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                val rect = Rect(0, 0, sizePx, sizePx)
+                canvas.drawRoundRect(RectF(rect), radiusPx, radiusPx, paint)
+                paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+                canvas.drawBitmap(scaled, rect, rect, paint)
+
+                val tmp = File(dst.parentFile, "${dst.name}.tmp")
+                FileOutputStream(tmp).use { out.compress(Bitmap.CompressFormat.PNG, 92, it) }
+                tmp.renameTo(dst)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        refreshAllWidgets(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        when (intent.action) {
+            ACTION_PREV -> MainActivity.dispatchWidgetOrShortcutAction("widget_prev")
+            ACTION_TOGGLE -> MainActivity.dispatchWidgetOrShortcutAction("widget_toggle")
+            ACTION_NEXT -> MainActivity.dispatchWidgetOrShortcutAction("widget_next")
+        }
+    }
+}
+
+class KodaContinueWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        KodaWidgetProvider.refreshAllWidgets(context)
+    }
+}
+
+class KodaRecentWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        KodaWidgetProvider.refreshAllWidgets(context)
+    }
+}
+"""
+    with open(os.path.join(new_pkg_dir, "KodaWidgetProvider.kt"), "w", encoding="utf-8") as f:
+        f.write(widget_kt)
+    print("Created MainActivity (120Hz unlock + DSP) & 3 Android Widgets (Continue 2x2, Recent 4x2, Player 4x1)")
+
+res_root = "android/app/src/main/res"
+if os.path.exists(res_root):
+    for sub in ["xml", "layout", "drawable", "values"]:
+        os.makedirs(os.path.join(res_root, sub), exist_ok=True)
+
+    open(os.path.join(res_root, "values", "koda_strings.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<resources>\n'
+        '    <string name="koda_sc_wave">Слушать Мою волну</string>\n'
+        '    <string name="koda_sc_downloads">Открыть скачанное</string>\n'
+        '    <string name="koda_sc_search">Поиск</string>\n'
+        '    <string name="koda_sc_likes">Мне нравится</string>\n'
+        '    <string name="koda_widget_label">KODA Плеер (4×1)</string>\n'
+        '    <string name="koda_widget_continue_label">KODA Продолжить (2×2)</string>\n'
+        '    <string name="koda_widget_recent_label">KODA Недавно играло (4×2)</string>\n'
+        '</resources>\n'
+    )
+
+    # 4 Sleek Dark-Circle Vector Icons for Android Long-Press Shortcuts (ZERO giant K logos!)
+    shortcut_vectors = {
+        "ic_sc_wave.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">\n'
+            '    <path android:fillColor="#FF1C1D22" android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />\n'
+            '    <path android:fillColor="#FFFFFFFF" android:pathData="M19,15.5L34.5,24L19,32.5Z" />\n'
+            '</vector>\n'
+        ),
+        "ic_sc_downloads.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">\n'
+            '    <path android:fillColor="#FF1C1D22" android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />\n'
+            '    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M24,14V28M18,23L24,29L30,23M16,33H32" />\n'
+            '</vector>\n'
+        ),
+        "ic_sc_search.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">\n'
+            '    <path android:fillColor="#FF1C1D22" android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />\n'
+            '    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.8" android:strokeLineCap="round" android:pathData="M22.5,22.5m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0M28,28L33.5,33.5" />\n'
+            '</vector>\n'
+        ),
+        "ic_sc_likes.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">\n'
+            '    <path android:fillColor="#FF1C1D22" android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />\n'
+            '    <path android:fillColor="#FFFFFFFF" android:pathData="M24,33.5C24,33.5 14.5,27.5 14.5,20.8C14.5,17.5 17.1,15 20.1,15C21.9,15 23.3,15.9 24,17.2C24.7,15.9 26.1,15 27.9,15C30.9,15 33.5,17.5 33.5,20.8C33.5,27.5 24,33.5 24,33.5Z" />\n'
+            '</vector>\n'
+        ),
+        "ic_w_prev.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">\n'
+            '    <path android:fillColor="#E6FFFFFF" android:pathData="M6,6h2v12H6V6zM9.5,12l8.5,6V6L9.5,12z" />\n'
+            '</vector>\n'
+        ),
+        "ic_w_next.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">\n'
+            '    <path android:fillColor="#E6FFFFFF" android:pathData="M16,6h2v12h-2V6zM6,18l8.5,-6L6,6v12z" />\n'
+            '</vector>\n'
+        ),
+        "ic_w_play.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">\n'
+            '    <path android:fillColor="#FF0A0B0E" android:pathData="M8,5.14v14l11,-7L8,5.14z" />\n'
+            '</vector>\n'
+        ),
+        "ic_w_pause.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">\n'
+            '    <path android:fillColor="#FF0A0B0E" android:pathData="M7,5h4v14H7V5zM13,5h4v14h-4V5z" />\n'
+            '</vector>\n'
+        ),
+        "ic_w_cover_placeholder.xml": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">\n'
+            '    <path android:fillColor="#FF1F2128" android:pathData="M18,0H78A18,18 0,0 1,96 18V78A18,18 0,0 1,78 96H18A18,18 0,0 1,0 78V18A18,18 0,0 1,18 0Z" />\n'
+            '    <path android:fillColor="#66FFFFFF" android:pathData="M56,30V54.5A6.5,6.5 0,1 1,52 48.5V36L38,39V58.5A6.5,6.5 0,1 1,34 52.5V34L56,30Z" />\n'
+            '</vector>\n'
+        ),
+    }
+    for fname, content in shortcut_vectors.items():
+        open(os.path.join(res_root, "drawable", fname), "w", encoding="utf-8").write(content)
+
+    open(os.path.join(res_root, "xml", "shortcuts.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <shortcut android:shortcutId="wave" android:enabled="true" android:icon="@drawable/ic_sc_wave" android:shortcutShortLabel="@string/koda_sc_wave">\n'
+        '        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.koda.player" android:targetClass="com.koda.player.MainActivity" android:data="koda://wave" />\n'
+        '    </shortcut>\n'
+        '    <shortcut android:shortcutId="downloads" android:enabled="true" android:icon="@drawable/ic_sc_downloads" android:shortcutShortLabel="@string/koda_sc_downloads">\n'
+        '        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.koda.player" android:targetClass="com.koda.player.MainActivity" android:data="koda://downloads" />\n'
+        '    </shortcut>\n'
+        '    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@drawable/ic_sc_search" android:shortcutShortLabel="@string/koda_sc_search">\n'
+        '        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.koda.player" android:targetClass="com.koda.player.MainActivity" android:data="koda://search" />\n'
+        '    </shortcut>\n'
+        '    <shortcut android:shortcutId="likes" android:enabled="true" android:icon="@drawable/ic_sc_likes" android:shortcutShortLabel="@string/koda_sc_likes">\n'
+        '        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.koda.player" android:targetClass="com.koda.player.MainActivity" android:data="koda://likes" />\n'
+        '    </shortcut>\n'
+        '</shortcuts>\n'
+    )
+
+    open(os.path.join(res_root, "drawable", "koda_widget_bg.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">\n'
+        '    <gradient android:angle="315" android:startColor="#F21B1C22" android:endColor="#F2101116" />\n'
+        '    <corners android:radius="26dp" />\n'
+        '    <stroke android:width="1dp" android:color="#22FFFFFF" />\n'
+        '</shape>\n'
+    )
+
+    open(os.path.join(res_root, "drawable", "koda_widget_btn_bg.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">\n'
+        '    <solid android:color="#FFFFFFFF" />\n'
+        '</shape>\n'
+    )
+
+    # Widget Layout 1: Sleek 4x1 Player Bar with crisp Vector Drawables
+    open(os.path.join(res_root, "layout", "koda_widget.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:id="@+id/koda_w_root"\n'
+        '    android:layout_width="match_parent"\n'
+        '    android:layout_height="match_parent"\n'
+        '    android:background="@drawable/koda_widget_bg"\n'
+        '    android:gravity="center_vertical"\n'
+        '    android:orientation="horizontal"\n'
+        '    android:paddingStart="12dp"\n'
+        '    android:paddingEnd="14dp"\n'
+        '    android:paddingTop="10dp"\n'
+        '    android:paddingBottom="10dp">\n'
+        '    <ImageView\n'
+        '        android:id="@+id/koda_w_cover"\n'
+        '        android:layout_width="54dp"\n'
+        '        android:layout_height="54dp"\n'
+        '        android:scaleType="centerCrop"\n'
+        '        android:src="@drawable/ic_w_cover_placeholder" />\n'
+        '    <LinearLayout\n'
+        '        android:layout_width="0dp"\n'
+        '        android:layout_height="wrap_content"\n'
+        '        android:layout_weight="1"\n'
+        '        android:layout_marginStart="12dp"\n'
+        '        android:layout_marginEnd="8dp"\n'
+        '        android:orientation="vertical">\n'
+        '        <TextView\n'
+        '            android:id="@+id/koda_w_title"\n'
+        '            android:layout_width="match_parent"\n'
+        '            android:layout_height="wrap_content"\n'
+        '            android:ellipsize="end"\n'
+        '            android:maxLines="1"\n'
+        '            android:text="Моя волна"\n'
+        '            android:textColor="#FFFFFFFF"\n'
+        '            android:textSize="15sp"\n'
+        '            android:textStyle="bold" />\n'
+        '        <TextView\n'
+        '            android:id="@+id/koda_w_artist"\n'
+        '            android:layout_width="match_parent"\n'
+        '            android:layout_height="wrap_content"\n'
+        '            android:layout_marginTop="2dp"\n'
+        '            android:ellipsize="end"\n'
+        '            android:maxLines="1"\n'
+        '            android:text="KODA Music"\n'
+        '            android:textColor="#A6EBEBF5"\n'
+        '            android:textSize="12.5sp" />\n'
+        '    </LinearLayout>\n'
+        '    <ImageView\n'
+        '        android:id="@+id/koda_w_prev"\n'
+        '        android:layout_width="32dp"\n'
+        '        android:layout_height="32dp"\n'
+        '        android:padding="5dp"\n'
+        '        android:src="@drawable/ic_w_prev" />\n'
+        '    <ImageView\n'
+        '        android:id="@+id/koda_w_play"\n'
+        '        android:layout_width="40dp"\n'
+        '        android:layout_height="40dp"\n'
+        '        android:layout_marginStart="6dp"\n'
+        '        android:layout_marginEnd="6dp"\n'
+        '        android:background="@drawable/koda_widget_btn_bg"\n'
+        '        android:padding="9dp"\n'
+        '        android:src="@drawable/ic_w_play" />\n'
+        '    <ImageView\n'
+        '        android:id="@+id/koda_w_next"\n'
+        '        android:layout_width="32dp"\n'
+        '        android:layout_height="32dp"\n'
+        '        android:padding="5dp"\n'
+        '        android:src="@drawable/ic_w_next" />\n'
+        '</LinearLayout>\n'
+    )
+
+    # Widget Layout 2: 2x2 Square «Продолжить слушать» (EXACT Yandex Music aesthetic!)
+    open(os.path.join(res_root, "layout", "koda_widget_continue.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:id="@+id/koda_wc_root"\n'
+        '    android:layout_width="match_parent"\n'
+        '    android:layout_height="match_parent"\n'
+        '    android:background="@drawable/koda_widget_bg"\n'
+        '    android:orientation="vertical"\n'
+        '    android:padding="14dp">\n'
+        '    <LinearLayout\n'
+        '        android:layout_width="match_parent"\n'
+        '        android:layout_height="0dp"\n'
+        '        android:layout_weight="1"\n'
+        '        android:orientation="horizontal">\n'
+        '        <ImageView\n'
+        '            android:id="@+id/koda_wc_cover"\n'
+        '            android:layout_width="86dp"\n'
+        '            android:layout_height="86dp"\n'
+        '            android:scaleType="centerCrop"\n'
+        '            android:src="@drawable/ic_w_cover_placeholder" />\n'
+        '        <TextView\n'
+        '            android:layout_width="0dp"\n'
+        '            android:layout_height="wrap_content"\n'
+        '            android:layout_weight="1"\n'
+        '            android:gravity="end|top"\n'
+        '            android:text="K"\n'
+        '            android:textColor="#E6FFFFFF"\n'
+        '            android:textSize="16sp"\n'
+        '            android:textStyle="bold" />\n'
+        '    </LinearLayout>\n'
+        '    <TextView\n'
+        '        android:id="@+id/koda_wc_title"\n'
+        '        android:layout_width="match_parent"\n'
+        '        android:layout_height="wrap_content"\n'
+        '        android:layout_marginTop="8dp"\n'
+        '        android:ellipsize="end"\n'
+        '        android:maxLines="1"\n'
+        '        android:text="Моя волна"\n'
+        '        android:textColor="#FFFFFFFF"\n'
+        '        android:textSize="15.5sp"\n'
+        '        android:textStyle="bold" />\n'
+        '    <TextView\n'
+        '        android:id="@+id/koda_wc_artist"\n'
+        '        android:layout_width="match_parent"\n'
+        '        android:layout_height="wrap_content"\n'
+        '        android:layout_marginTop="1dp"\n'
+        '        android:ellipsize="end"\n'
+        '        android:maxLines="1"\n'
+        '        android:text="KODA Music"\n'
+        '        android:textColor="#99EBEBF5"\n'
+        '        android:textSize="13sp" />\n'
+        '</LinearLayout>\n'
+    )
+
+    # Widget Layout 3: 4x2 Wide «Вы недавно слушали» (EXACT Yandex Music 4-cover shelf!)
+    open(os.path.join(res_root, "layout", "koda_widget_recent.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:id="@+id/koda_wr_root"\n'
+        '    android:layout_width="match_parent"\n'
+        '    android:layout_height="match_parent"\n'
+        '    android:background="@drawable/koda_widget_bg"\n'
+        '    android:orientation="vertical"\n'
+        '    android:padding="14dp">\n'
+        '    <LinearLayout\n'
+        '        android:layout_width="match_parent"\n'
+        '        android:layout_height="wrap_content"\n'
+        '        android:gravity="center_vertical"\n'
+        '        android:orientation="horizontal">\n'
+        '        <TextView\n'
+        '            android:layout_width="0dp"\n'
+        '            android:layout_height="wrap_content"\n'
+        '            android:layout_weight="1"\n'
+        '            android:text="Вы недавно слушали"\n'
+        '            android:textColor="#E6FFFFFF"\n'
+        '            android:textSize="14sp"\n'
+        '            android:textStyle="bold" />\n'
+        '        <TextView\n'
+        '            android:layout_width="wrap_content"\n'
+        '            android:layout_height="wrap_content"\n'
+        '            android:text="K"\n'
+        '            android:textColor="#E6FFFFFF"\n'
+        '            android:textSize="15sp"\n'
+        '            android:textStyle="bold" />\n'
+        '    </LinearLayout>\n'
+        '    <LinearLayout\n'
+        '        android:layout_width="match_parent"\n'
+        '        android:layout_height="0dp"\n'
+        '        android:layout_weight="1"\n'
+        '        android:layout_marginTop="10dp"\n'
+        '        android:gravity="center_vertical"\n'
+        '        android:orientation="horizontal">\n'
+        '        <ImageView android:id="@+id/koda_wr_c0" android:layout_width="0dp" android:layout_height="68dp" android:layout_weight="1" android:layout_marginEnd="8dp" android:scaleType="centerCrop" android:src="@drawable/ic_w_cover_placeholder" />\n'
+        '        <ImageView android:id="@+id/koda_wr_c1" android:layout_width="0dp" android:layout_height="68dp" android:layout_weight="1" android:layout_marginEnd="8dp" android:scaleType="centerCrop" android:src="@drawable/ic_w_cover_placeholder" />\n'
+        '        <ImageView android:id="@+id/koda_wr_c2" android:layout_width="0dp" android:layout_height="68dp" android:layout_weight="1" android:layout_marginEnd="8dp" android:scaleType="centerCrop" android:src="@drawable/ic_w_cover_placeholder" />\n'
+        '        <ImageView android:id="@+id/koda_wr_c3" android:layout_width="0dp" android:layout_height="68dp" android:layout_weight="1" android:scaleType="centerCrop" android:src="@drawable/ic_w_cover_placeholder" />\n'
+        '    </LinearLayout>\n'
+        '</LinearLayout>\n'
+    )
+
+    open(os.path.join(res_root, "xml", "koda_widget_info.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:initialLayout="@layout/koda_widget"\n'
+        '    android:minWidth="250dp"\n'
+        '    android:minHeight="68dp"\n'
+        '    android:resizeMode="horizontal"\n'
+        '    android:targetCellWidth="4"\n'
+        '    android:targetCellHeight="1"\n'
+        '    android:updatePeriodMillis="0"\n'
+        '    android:widgetCategory="home_screen" />\n'
+    )
+    open(os.path.join(res_root, "xml", "koda_widget_continue_info.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:initialLayout="@layout/koda_widget_continue"\n'
+        '    android:minWidth="140dp"\n'
+        '    android:minHeight="140dp"\n'
+        '    android:resizeMode="horizontal|vertical"\n'
+        '    android:targetCellWidth="2"\n'
+        '    android:targetCellHeight="2"\n'
+        '    android:updatePeriodMillis="0"\n'
+        '    android:widgetCategory="home_screen" />\n'
+    )
+    open(os.path.join(res_root, "xml", "koda_widget_recent_info.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:initialLayout="@layout/koda_widget_recent"\n'
+        '    android:minWidth="250dp"\n'
+        '    android:minHeight="110dp"\n'
+        '    android:resizeMode="horizontal"\n'
+        '    android:targetCellWidth="4"\n'
+        '    android:targetCellHeight="2"\n'
+        '    android:updatePeriodMillis="0"\n'
+        '    android:widgetCategory="home_screen" />\n'
+    )
+    print("Created 9 crisp Vector Drawables + 3 Yandex-style Android Widget layouts & providers")
+
+man_path = "android/app/src/main/AndroidManifest.xml"
+if os.path.exists(man_path):
+    m = open(man_path, "r", encoding="utf-8").read()
+    if 'xmlns:tools=' not in m:
+        m = m.replace(
+            'xmlns:android="http://schemas.android.com/apk/res/android"',
+            'xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"',
+            1,
+        )
+
+    perms = [
+        "android.permission.INTERNET",
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+    ]
+    perm_block = "\n".join(
+        f'    <uses-permission android:name="{p}" />' for p in perms if p not in m
+    )
+    if perm_block:
+        m = m.replace("<application", perm_block + "\n    <application", 1)
+
+    m = re.sub(r'android:label="[^"]*"', 'android:label="KODA Music"', m, count=1)
+    if 'android:usesCleartextTraffic=' not in m:
+        m = m.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+
+    shortcut_meta = (
+        '\n            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />\n'
+        '            <intent-filter>\n'
+        '                <action android:name="android.intent.action.VIEW" />\n'
+        '                <category android:name="android.intent.category.DEFAULT" />\n'
+        '                <category android:name="android.intent.category.BROWSABLE" />\n'
+        '                <data android:scheme="koda" />\n'
+        '            </intent-filter>\n'
+    )
+    if 'android.app.shortcuts' not in m:
+        if '</activity>' in m:
+            m = m.replace('</activity>', shortcut_meta + '        </activity>', 1)
+        elif '/>' in m and '.MainActivity' in m:
+            m = re.sub(
+                r'(<activity[^>]*\.MainActivity[^>]*?)\s*/>',
+                r'\1>' + shortcut_meta + '        </activity>',
+                m,
+                count=1,
+            )
+
+    service_xml = """
+        <service
+            android:name="com.ryanheise.audioservice.AudioService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true"
+            tools:ignore="Instantiatable">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
+            android:exported="true"
+            tools:ignore="Instantiatable">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="com.koda.player.KodaWidgetProvider"
+            android:label="@string/koda_widget_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.koda.player.WIDGET_PREV" />
+                <action android:name="com.koda.player.WIDGET_TOGGLE" />
+                <action android:name="com.koda.player.WIDGET_NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/koda_widget_info" />
+        </receiver>
+        <receiver
+            android:name="com.koda.player.KodaContinueWidgetProvider"
+            android:label="@string/koda_widget_continue_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/koda_widget_continue_info" />
+        </receiver>
+        <receiver
+            android:name="com.koda.player.KodaRecentWidgetProvider"
+            android:label="@string/koda_widget_recent_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/koda_widget_recent_info" />
+        </receiver>
+"""
+    if 'android:name="com.ryanheise.audioservice.AudioService"' not in m:
+        m = m.replace("</application>", service_xml + "    </application>", 1)
+
+    open(man_path, "w", encoding="utf-8").write(m)
+    print("Patched AndroidManifest.xml (+Shortcuts + 3 Android Widgets)")
+
+pg_path = "android/app/proguard-rules.pro"
+if os.path.exists("android/app"):
+    with open(pg_path, "w", encoding="utf-8") as f:
+        f.write(
+            "-keep class com.ryanheise.** { *; }\n"
+            "-keep class com.koda.player.** { *; }\n"
+            "-keep class com.google.android.exoplayer2.** { *; }\n"
+            "-keep class androidx.media3.** { *; }\n"
+            "-keep class io.flutter.plugins.** { *; }\n"
+            "-dontwarn com.google.android.exoplayer2.**\n"
+            "-dontwarn androidx.media3.**\n"
+            "-dontwarn okhttp3.**\n"
+            "-dontwarn okio.**\n"
+            "-dontwarn javax.annotation.**\n"
+            "-dontwarn org.codehaus.mojo.animal_sniffer.**\n"
+        )
+    print("Wrote android/app/proguard-rules.pro")
+
+kts_path = "android/app/build.gradle.kts"
+if os.path.exists(kts_path):
+    g = open(kts_path, "r", encoding="utf-8").read()
+    g = g.replace("com.koda.koda_native", "com.koda.player")
+    g = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", g)
+    if "multiDexEnabled" not in g:
+        g = re.sub(r"(minSdk\s*=\s*\d+)", r"\1\n        multiDexEnabled = true", g, count=1)
+    if "isMinifyEnabled" not in g:
+        g = re.sub(
+            r"(release\s*\{\s*\n)",
+            r"\1            isMinifyEnabled = false\n            isShrinkResources = false\n",
+            g,
+            count=1,
+        )
+    if "checkReleaseBuilds" not in g:
+        g = re.sub(
+            r"(buildTypes\s*\{)",
+            "lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n\n    \\1",
+            g,
+            count=1,
+        )
+    open(kts_path, "w", encoding="utf-8").write(g)
+
+groovy_path = "android/app/build.gradle"
+if os.path.exists(groovy_path):
+    g = open(groovy_path, "r", encoding="utf-8").read()
+    g = g.replace("com.koda.koda_native", "com.koda.player")
+    g = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", g)
+    g = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", g)
+    if "multiDexEnabled" not in g:
+        g = re.sub(r"(minSdk(?:Version)?[^\n]+)", r"\1\n        multiDexEnabled true", g, count=1)
+    if "minifyEnabled" not in g:
+        g = re.sub(
+            r"(release\s*\{\s*\n)",
+            r"\1            minifyEnabled false\n            shrinkResources false\n",
+            g,
+            count=1,
+        )
+    if "checkReleaseBuilds" not in g:
+        g = re.sub(
+            r"(buildTypes\s*\{)",
+            "lintOptions {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n\n    \\1",
+            g,
+            count=1,
+        )
+    open(groovy_path, "w", encoding="utf-8").write(g)
+
+for lb_path in [
+    "android/app/src/main/res/drawable/launch_background.xml",
+    "android/app/src/main/res/drawable-v21/launch_background.xml",
+]:
+    if os.path.exists(lb_path):
+        open(lb_path, "w", encoding="utf-8").write(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+            '    <item android:drawable="@android:color/black" />\n'
+            '</layer-list>\n'
+        )
