@@ -46,15 +46,27 @@ jobs:
 
       - name: Generate iOS platform shell & apply KODA v5.7 Real-Time DSP bridge
         run: |
-          for xapp in /Applications/Xcode_26*.app; do
-            if [ -d "$xapp" ]; then
-              sudo xcode-select -s "$xapp/Contents/Developer" || true
+          flutter create --org com.koda --project-name koda_native --platforms=ios .
+          ORIG_DEV="$(xcode-select -p)"
+          CHOSEN_DEV=""
+          for xapp in $(ls -1d /Applications/Xcode_26*.app 2>/dev/null | sort -r) /Applications/Xcode.app $(ls -1d /Applications/Xcode_*.app 2>/dev/null | sort -r); do
+            [ -d "$xapp/Contents/Developer" ] || continue
+            DEST_OUT="$(DEVELOPER_DIR="$xapp/Contents/Developer" xcodebuild -project ios/Runner.xcodeproj -scheme Runner -showdestinations 2>&1 || true)"
+            if echo "$DEST_OUT" | grep "Any iOS Device" | grep -qv "error:"; then
+              CHOSEN_DEV="$xapp/Contents/Developer"
+              echo "Selected working Xcode with installed iOS platform: $CHOSEN_DEV"
               break
+            else
+              echo "Skipping $xapp (iOS platform component not installed)"
             fi
           done
+          if [ -n "$CHOSEN_DEV" ]; then
+            sudo xcode-select -s "$CHOSEN_DEV"
+          else
+            sudo xcode-select -s "$ORIG_DEV" || true
+          fi
           xcodebuild -version || true
           xcrun --sdk iphoneos --show-sdk-version || true
-          flutter create --org com.koda --project-name koda_native --platforms=ios .
           python3 scripts/patch_ios.py || (gem install xcodeproj --user-install --no-document && python3 scripts/patch_ios.py)
           flutter pub get
           dart run flutter_launcher_icons -f icons_ios.yaml
