@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -31,7 +32,9 @@ class KodaSettingsSubPage extends StatelessWidget {
         final p = KodaPalette.of(context);
         final topPad = MediaQuery.of(context).padding.top;
         final headerTotalH = topPad + 64.0;
-        final glassBlur = store.settings.effectiveGlassBlur.clamp(0.0, 24.0);
+        final glassBlur = Platform.isAndroid
+            ? (store.settings.glassTier == 'ultra' ? store.settings.effectiveGlassBlur.clamp(0.0, 8.0) : 0.0)
+            : store.settings.effectiveGlassBlur.clamp(0.0, 24.0);
         final pillBg = (p.isLight ? Colors.white : const Color(0xFF16171C))
             .withValues(alpha: store.settings.glassEnabled ? 0.78 : 0.96);
         final rim = (p.isLight ? Colors.black : Colors.white)

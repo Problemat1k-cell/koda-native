@@ -64,8 +64,16 @@ class MainActivity : AudioServiceActivity() {
                     .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
                     .maxByOrNull { it.refreshRate } ?: return
                 val params = window.attributes
+                var changed = false
                 if (params.preferredDisplayModeId != best.modeId) {
                     params.preferredDisplayModeId = best.modeId
+                    changed = true
+                }
+                if (params.preferredRefreshRate != best.refreshRate) {
+                    params.preferredRefreshRate = best.refreshRate
+                    changed = true
+                }
+                if (changed) {
                     window.attributes = params
                 }
             }
@@ -860,6 +868,10 @@ if os.path.exists(man_path):
     m = re.sub(r'android:label="[^"]*"', 'android:label="KODA Music"', m, count=1)
     if 'android:usesCleartextTraffic=' not in m:
         m = m.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+    if 'android:hardwareAccelerated=' not in m:
+        m = m.replace("<application", '<application android:hardwareAccelerated="true"', 1)
+    if 'android:largeHeap=' not in m:
+        m = m.replace("<application", '<application android:largeHeap="true"', 1)
 
     shortcut_meta = (
         '\n            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />\n'

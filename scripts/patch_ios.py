@@ -1022,9 +1022,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>5.7.0</string>
+    <string>5.8.0</string>
     <key>CFBundleVersion</key>
-    <string>570</string>
+    <string>580</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>
@@ -1451,6 +1451,26 @@ def setup_ios_widget_extension():
             sc_ext = """
 
 extension SceneDelegate {
+  override func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+    for ctx in connectionOptions.urlContexts {
+      if ctx.url.scheme == "koda" {
+        let host = (ctx.url.host ?? "").lowercased()
+        if !host.isEmpty {
+          KodaSystemPlugin.dispatch(action: host)
+        }
+      }
+    }
+    if let shortcut = connectionOptions.shortcutItem,
+       let act = KodaSystemPlugin.mapShortcut(shortcut.type) {
+      KodaSystemPlugin.dispatch(action: act)
+    }
+  }
+
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     for ctx in URLContexts {
       if ctx.url.scheme == "koda" {

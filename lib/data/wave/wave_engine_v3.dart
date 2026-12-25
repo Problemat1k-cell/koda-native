@@ -64,6 +64,26 @@ bool isTracklikeTrack(KodaTrack track) {
     ' type beat',
     ' free beat',
     ' slowed + reverb',
+    ' slowed & reverb',
+    ' slowed and reverb',
+    '(slowed',
+    '[slowed',
+    'sped up',
+    'speed up',
+    'nightcore',
+    '8d audio',
+    '(8d',
+    '[8d',
+    'bass boosted',
+    'bassboost',
+    'сниппет',
+    'snippet',
+    'караоке',
+    'karaoke',
+    'кавер',
+    'cover by',
+    'минус)',
+    'минус]',
     ' 1 hour',
     ' mix 202',
     ' dj set',
@@ -94,6 +114,15 @@ bool isTracklikeTrack(KodaTrack track) {
     ' live from ',
     ' type beat ',
     ' free beat ',
+    ' sped up ',
+    ' speed up ',
+    ' nightcore ',
+    ' bass boosted ',
+    ' snippet ',
+    ' сниппет ',
+    ' karaoke ',
+    ' караоке ',
+    ' минус ',
   ];
   return !badNormMarkers.any(norm.contains);
 }
@@ -224,8 +253,8 @@ class WaveTasteProfile {
         displayNames.putIfAbsent(aid, () => t.primaryArtist);
         if (t.cover.startsWith('http')) covers.putIfAbsent(aid, () => t.cover);
         if (t.genre.isNotEmpty) genres.putIfAbsent(aid, () => t.genre);
-        allCounts[aid] = (allCounts[aid] ?? 0.0) + 1.45;
-        recentCounts[aid] = (recentCounts[aid] ?? 0.0) + 0.70;
+        allCounts[aid] = (allCounts[aid] ?? 0.0) + 2.15;
+        recentCounts[aid] = (recentCounts[aid] ?? 0.0) + 1.35;
       }
     }
 
@@ -241,12 +270,13 @@ class WaveTasteProfile {
       }
     }
 
+    final starterScale = (likes.length + sorted.length) >= 12 ? 0.45 : 1.35;
     for (final name in starterArtists) {
       final aid = KodaTrack.normalizeSearchText(name);
       if (aid.isNotEmpty) {
         displayNames.putIfAbsent(aid, () => name);
-        allCounts[aid] = (allCounts[aid] ?? 0.0) + 1.8;
-        recentCounts[aid] = (recentCounts[aid] ?? 0.0) + 1.4;
+        allCounts[aid] = (allCounts[aid] ?? 0.0) + 1.2 * starterScale;
+        recentCounts[aid] = (recentCounts[aid] ?? 0.0) + 0.9 * starterScale;
       }
     }
 
@@ -515,10 +545,13 @@ class KodaWaveEngineV3 {
     Map<String, KodaTasteWeight> shadeWeights = const {},
     Set<String> excludeTrackKeys = const {},
     Set<String> excludeArtistIds = const {},
+    Set<String> excludeTitleArtistKeys = const {},
+    List<KodaTrack> tasteGenreTracks = const [],
+    double? langRatioRu,
     int targetSize = 30,
     bool isSeedTrackRadio = false,
   }) {
-    final seedTracks = profile.recentTracks;
+    final seedTracks = [...profile.recentTracks, ...tasteGenreTracks.take(40)];
     final genreProfile = WaveGenreProfile.fromTracks(seedTracks);
     final cooldown = profile.cooldownKeys(nowMs, config.antiRepeatHours);
     final weekCounts = profile.playCountsSince(nowMs - 7 * WaveTasteProfile.dayMs);
@@ -557,11 +590,13 @@ class KodaWaveEngineV3 {
       final vibeId = 'vibe_${WaveTasteProfile._classifyArtistVibe(track.primaryArtist, track.genre).bucketId}';
       final shadeMul = artistShadeMul[aid] ?? vibeShadeMul[vibeId] ?? 1.0;
 
+      final taKey = '${aid}__${c.cleanTitleKey}';
       if (key.isEmpty ||
           !c.isTracklike ||
           shadeMul <= 0.001 || // Hard-muted shade ("Нет")!
           excludeTrackKeys.contains(key) ||
           excludeArtistIds.contains(aid) ||
+          (c.cleanTitleKey.length >= 3 && excludeTitleArtistKeys.contains(taKey)) ||
           cooldown.contains(key) ||
           (weekCounts[key] ?? 0) >= config.maxPlaysPerWeek) {
         continue;
@@ -615,9 +650,19 @@ class KodaWaveEngineV3 {
         providerBonus = 0.85;
       }
 
-      final microJitter = (rng.nextDouble() - 0.5) * 0.24;
+      double langAffinity = 0.0;
+      if (config.languageRotation.isEmpty && langRatioRu != null) {
+        final trLang = detectLanguage(track.title, track.artistsDisplay);
+        if (langRatioRu >= 0.65) {
+          langAffinity = trLang == 'ru' ? 0.55 : (trLang == 'en' ? -0.40 : 0.0);
+        } else if (langRatioRu <= 0.25) {
+          langAffinity = trLang == 'en' ? 0.50 : (trLang == 'ru' ? -0.45 : 0.0);
+        }
+      }
 
-      double rawScore = switch (effectiveMode) {
+      final microJitter = (rng.nextDouble() - 0.5) * 0.22;
+
+      double rawScore = langAffinity + switch (effectiveMode) {
         KodaWaveMode.balanced => 1.75 * artistRecent +
             0.85 * artistAll +
             0.9 * likedBoost +

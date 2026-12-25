@@ -118,7 +118,6 @@ Future<void> showKodaTrackActionsSheet(
     builder: (ctx) {
       final p = KodaPalette.of(ctx);
       final liked = store.isLiked(track);
-      final saved = store.isOfflineSaved(track);
       final isCur = store.currentTrack?.trackKey == track.trackKey;
 
       return Container(
@@ -230,8 +229,11 @@ Future<void> showKodaTrackActionsSheet(
               },
             ),
             _ActionRow(
-              icon: saved ? KodaIcon.downloaded : KodaIcon.download,
-              label: saved ? 'Удалить из офлайна' : 'Скачать офлайн',
+              icon: store.isOfflinePinned(track) ? KodaIcon.downloaded : KodaIcon.download,
+              label: store.isOfflinePinned(track)
+                  ? 'Удалить из скачанного'
+                  : (store.isAutoCachedTrack(track) ? 'Закрепить в скачанном' : 'Скачать офлайн'),
+              subtitle: store.isAutoCachedTrack(track) ? 'Уже в автокэше — играет мгновенно без интернета' : null,
               onTap: () {
                 Navigator.pop(ctx);
                 store.toggleOfflineDownload(track);
@@ -265,14 +267,25 @@ Future<void> showKodaTrackActionsSheet(
                 showKodaSleepTimerPicker(context, store);
               },
             ),
-            if (isCur)
+            _ActionRow(
+              icon: KodaIcon.dislike,
+              label: 'Не интересно',
+              subtitle: 'Скрыть этот трек из «Моей волны» и подборок',
+              danger: true,
+              onTap: () {
+                Navigator.pop(ctx);
+                store.dislikeTrack(track);
+              },
+            ),
+            if (track.primaryArtist.trim().isNotEmpty)
               _ActionRow(
                 icon: KodaIcon.dislike,
-                label: 'Не интересно',
+                label: 'Скрыть исполнителя',
+                subtitle: track.primaryArtist,
                 danger: true,
                 onTap: () {
                   Navigator.pop(ctx);
-                  store.dislikeCurrentTrack();
+                  store.dislikeTrack(track, hideArtist: true);
                 },
               ),
           ],

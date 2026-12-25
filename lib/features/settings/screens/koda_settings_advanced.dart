@@ -910,6 +910,15 @@ class KodaSettingsGeneralScreen extends StatelessWidget {
                   onHaptic: store.hapticSelection,
                   onSelect: (v) => store.updateSettings(s.copyWith(restoreOnStart: v)),
                 ),
+                if (s.restoreOnStart != 'none') ...[
+                  Divider(height: 20, color: p.border),
+                  KodaSettingsSwitchRow(
+                    title: 'Продолжать воспроизведение',
+                    subtitle: 'Сразу запускать восстановленный трек с сохранённой секунды',
+                    value: s.autoPlayOnStart,
+                    onChanged: (v) => store.updateSettings(s.copyWith(autoPlayOnStart: v)),
+                  ),
+                ],
                 Divider(height: 22, color: p.border),
                 KodaSettingsSwitchRow(
                   title: 'Бесконечная очередь',
@@ -1122,11 +1131,11 @@ class KodaSettingsCacheScreen extends StatelessWidget {
             radius: 20,
             child: Row(
               children: [
-                _metric(p, store.offline.formattedSize(), 'Треки (${store.offline.count})'),
+                _metric(p, store.offline.formattedSize(store.offline.autoCacheBytes), 'Автокэш (${store.offline.autoCacheCount})'),
                 Container(width: 1, height: 30, color: p.border),
-                _metric(p, '${KodaApiClient.cachedCoverCount}', 'Обложки'),
+                _metric(p, store.offline.formattedSize(store.offline.manualBytes), 'Скачано (${store.offline.manualCount})'),
                 Container(width: 1, height: 30, color: p.border),
-                _metric(p, '${KodaApiClient.cachedLyricsCount}', 'Тексты'),
+                _metric(p, '${KodaApiClient.cachedCoverCount + KodaApiClient.cachedLyricsCount}', 'Мета'),
               ],
             ),
           ),
@@ -1145,7 +1154,7 @@ class KodaSettingsCacheScreen extends StatelessWidget {
                 Divider(height: 20, color: p.border),
                 KodaSettingsSwitchRow(
                   title: 'Кэшировать прослушанное',
-                  subtitle: 'Автоматически сохранять треки при игре',
+                  subtitle: 'Автосохранение треков через 5 сек игры для мгновенного старта',
                   value: s.autoDownloadOnPlay,
                   onChanged: (v) => store.updateSettings(s.copyWith(autoDownloadOnPlay: v)),
                 ),
@@ -1192,20 +1201,41 @@ class KodaSettingsCacheScreen extends StatelessWidget {
               Expanded(
                 child: KodaTapScale(
                   scale: 0.96,
-                  onTap: store.offline.count == 0 ? null : store.clearOfflineStorage,
+                  onTap: store.offline.autoCacheCount == 0 ? null : store.clearAutoCacheOnly,
                   child: Container(
                     height: 46,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: store.offline.count == 0 ? p.surface : p.danger.withValues(alpha: 0.14),
+                      color: store.offline.autoCacheCount == 0 ? p.surface : p.surface2,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: store.offline.count == 0 ? p.border : p.danger.withValues(alpha: 0.35)),
+                      border: Border.all(color: p.border),
                     ),
-                    child: Text('Очистить треки', style: KodaType.caption(store.offline.count == 0 ? p.text3 : p.danger, size: 13, weight: FontWeight.w700)),
+                    child: Text(
+                      'Очистить автокэш',
+                      style: KodaType.caption(store.offline.autoCacheCount == 0 ? p.text3 : p.text, size: 13, weight: FontWeight.w600),
+                    ),
                   ),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          KodaTapScale(
+            scale: 0.97,
+            onTap: store.offline.count == 0 ? null : store.clearOfflineStorage,
+            child: Container(
+              height: 46,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: store.offline.count == 0 ? p.surface : p.danger.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: store.offline.count == 0 ? p.border : p.danger.withValues(alpha: 0.35)),
+              ),
+              child: Text(
+                'Удалить все сохранённые треки (${store.offline.formattedSize()})',
+                style: KodaType.caption(store.offline.count == 0 ? p.text3 : p.danger, size: 13, weight: FontWeight.w700),
+              ),
+            ),
           ),
         ];
       },

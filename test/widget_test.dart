@@ -24,10 +24,14 @@ void main() {
     const junk = KodaTrack(id: 'junk', title: 'Some Song (Official Video)', artist: 'Random Artist', duration: 180);
     const typeBeat = KodaTrack(id: 'beat', title: 'Opium Type Beat 2026', artist: 'Prod X', duration: 150);
     const hourMix = KodaTrack(id: 'mix', title: 'Night Phonk 1 Hour', artist: 'DJ Mix', duration: 300);
+    const spedUp = KodaTrack(id: 'sped', title: 'Hit Track (Sped Up)', artist: 'Reuploader', duration: 140);
+    const nightcore = KodaTrack(id: 'nc', title: 'Track Nightcore', artist: 'Reuploader', duration: 150);
 
     expect(isTracklikeTrack(junk), isFalse);
     expect(isTracklikeTrack(typeBeat), isFalse);
     expect(isTracklikeTrack(hourMix), isFalse);
+    expect(isTracklikeTrack(spedUp), isFalse);
+    expect(isTracklikeTrack(nightcore), isFalse);
     expect(isTracklikeTrack(candidates.first), isTrue);
 
     final pool = WaveCandidatePool()
@@ -126,6 +130,9 @@ void main() {
     expect(def.homeShowQuickChips, isFalse);
     expect(def.glassBlur, 14.0);
     expect(def.autoOpenPlayerOnResume, isTrue);
+    expect(def.autoDownloadOnPlay, isTrue);
+    expect(def.offlineLimitGb, 1.0);
+    expect(def.autoPlayOnStart, isFalse);
     expect(def.effectiveGlassBlur <= 15.0, isTrue);
 
     // Legacy visualizers migrate cleanly

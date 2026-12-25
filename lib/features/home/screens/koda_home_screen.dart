@@ -961,15 +961,16 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                           Stack(
                             children: [
                               KodaCoverArt(url: t.cover, size: 138, radius: 15, fallbackArtist: t.primaryArtist, fallbackTitle: t.title),
-                              Positioned(
-                                right: 7,
-                                bottom: 7,
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), shape: BoxShape.circle),
-                                  child: KodaProviderIcon(t.provider, size: 13),
+                              if (store.settings.showProviderBadges)
+                                Positioned(
+                                  right: 7,
+                                  bottom: 7,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), shape: BoxShape.circle),
+                                    child: KodaProviderIcon(t.provider, size: 13),
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
                           const SizedBox(height: 7),
@@ -1266,11 +1267,13 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
   }
 
   Widget _buildMultiPlatformPlaylistsShelf(BuildContext context, KodaPalette p) {
-    final editorialRu = store.api.buildEditorialPlaylists(isGlobal: false, sampleTracks: store.waveTracks);
+    final personal = store.personalPlaylists;
+    final editorialRu = store.api.buildEditorialPlaylists(isGlobal: false, sampleTracks: store.waveTracks.skip(4).toList());
     final editorialGl = store.api.buildEditorialPlaylists(isGlobal: true, sampleTracks: store.currentChart);
+    final showBadges = store.settings.showProviderBadges;
 
     final cards = <Widget>[];
-    for (final pl in store.playlists.take(4)) {
+    for (final pl in store.playlists.take(3)) {
       cards.add(
         KodaTapScale(
           onTap: () => Navigator.of(context).push(
@@ -1302,7 +1305,8 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
       );
     }
 
-    for (final ed in [...editorialRu, ...editorialGl.take(2)]) {
+    for (final ed in [...personal, ...editorialRu.take(2), ...editorialGl.take(2)]) {
+      final isPersonal = ed.id.startsWith('pers_');
       cards.add(
         KodaTapScale(
           onTap: () => Navigator.of(context).push(
@@ -1311,22 +1315,25 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                 title: ed.title,
                 subtitle: ed.subtitle,
                 cover: ed.cover,
+                initialTracks: ed.tracks,
                 store: store,
                 onOpenArtist: onOpenArtist,
-                loader: () async {
-                  if (ed.providerId == 'soundcloud') {
-                    final batches = await Future.wait(ed.seeds.take(3).map((s) => store.api.soundcloud.searchTracks(s, limit: 6)));
-                    final out = <KodaTrack>[];
-                    final seen = <String>{};
-                    for (final b in batches) {
-                      for (final t in b) {
-                        if (seen.add(t.trackKey)) out.add(t);
-                      }
-                    }
-                    if (out.length >= 6) return out;
-                  }
-                  return store.api.fetchCollectionTracks(ed.seeds);
-                },
+                loader: ed.tracks.length >= 6
+                    ? null
+                    : () async {
+                        if (ed.providerId == 'soundcloud') {
+                          final batches = await Future.wait(ed.seeds.take(3).map((s) => store.api.soundcloud.searchTracks(s, limit: 6)));
+                          final out = <KodaTrack>[];
+                          final seen = <String>{};
+                          for (final b in batches) {
+                            for (final t in b) {
+                              if (seen.add(t.trackKey)) out.add(t);
+                            }
+                          }
+                          if (out.length >= 6) return out;
+                        }
+                        return store.api.fetchCollectionTracks(ed.seeds);
+                      },
               ),
             ),
           ),
@@ -1338,15 +1345,16 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                 Stack(
                   children: [
                     KodaCoverArt(url: ed.cover, size: 138, radius: 15, fallbackArtist: ed.source, fallbackTitle: ed.title),
-                    Positioned(
-                      right: 7,
-                      bottom: 7,
-                      child: Container(
-                        padding: const EdgeInsets.all(4.5),
-                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.68), shape: BoxShape.circle),
-                        child: KodaProviderIcon(ed.providerId, size: 14),
+                    if (showBadges && !isPersonal)
+                      Positioned(
+                        right: 7,
+                        bottom: 7,
+                        child: Container(
+                          padding: const EdgeInsets.all(4.5),
+                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.68), shape: BoxShape.circle),
+                          child: KodaProviderIcon(ed.providerId, size: 14),
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 7),

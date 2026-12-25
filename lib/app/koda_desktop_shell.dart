@@ -87,7 +87,8 @@ class _KodaDesktopShellState extends State<KodaDesktopShell> {
       _lyricsResult = null;
     });
     try {
-      final res = await widget.store.api.fetchLyrics(track);
+      final dur = widget.store.durationNotifier.value.inSeconds;
+      final res = await widget.store.api.fetchLyrics(track, actualDurationSec: dur > 20 ? dur : track.duration);
       if (!mounted || track.trackKey != _lyricsTrackKey) return;
       setState(() {
         _lyricsResult = res;

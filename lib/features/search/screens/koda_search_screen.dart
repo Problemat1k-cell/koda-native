@@ -62,7 +62,7 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
       });
       return;
     }
-    _deb = Timer(const Duration(milliseconds: 300), () => _run(q, saveHistory: false));
+    _deb = Timer(const Duration(milliseconds: 520), () => _run(q, saveHistory: false));
   }
 
   Future<void> _run(String q, {required bool saveHistory}) async {
@@ -834,18 +834,19 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
                                     fallbackArtist: pl.author,
                                     fallbackTitle: pl.title,
                                   ),
-                                  Positioned(
-                                    right: 7,
-                                    bottom: 7,
-                                    child: Container(
-                                      padding: const EdgeInsets.all(4.5),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(alpha: 0.68),
-                                        shape: BoxShape.circle,
+                                  if (widget.store.settings.showProviderBadges)
+                                    Positioned(
+                                      right: 7,
+                                      bottom: 7,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4.5),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.68),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: KodaProviderIcon(pl.provider == 'koda' ? 'auto' : pl.provider, size: 13),
                                       ),
-                                      child: KodaProviderIcon(pl.provider == 'koda' ? 'auto' : pl.provider, size: 13),
                                     ),
-                                  ),
                                 ],
                               ),
                               const SizedBox(height: 7),
@@ -888,8 +889,10 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
                                 ],
                               ),
                             ),
-                            KodaProviderIcon(pl.provider == 'koda' ? 'auto' : pl.provider, size: 16),
-                            const SizedBox(width: 8),
+                            if (widget.store.settings.showProviderBadges) ...[
+                              KodaProviderIcon(pl.provider == 'koda' ? 'auto' : pl.provider, size: 16),
+                              const SizedBox(width: 8),
+                            ],
                             KodaVectorIcon(KodaIcon.chevronRight, size: 16, color: p.text3),
                           ],
                         ),

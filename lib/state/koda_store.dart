@@ -130,6 +130,13 @@ class KodaStore extends ChangeNotifier {
   int _playSeq = 0;
   int _lastQueueSaveSec = -10;
   int _waveRefillAttempts = 0;
+  bool _hasRestoredPosition = false;
+  Timer? _stallWatchdogTimer;
+  Timer? _prefetchTimer;
+  Timer? _autoCacheTimer;
+  final Map<String, bool> _preferredUncensoredByTrack = {};
+  String _lastNowPlayingSig = '';
+  int _lastNowPlayingMs = 0;
 
   final ValueNotifier<Duration> positionNotifier = ValueNotifier(Duration.zero);
   final ValueNotifier<Duration> durationNotifier = ValueNotifier(Duration.zero);
@@ -223,7 +230,7 @@ class KodaStore extends ChangeNotifier {
   bool get isPlaying => _isPlaying;
   bool get loadingTrack => _loadingTrack;
   bool get shuffle => _shuffle;
-  static const String appVersion = '5.7.0';
+  static const String appVersion = '5.8.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -240,6 +247,117 @@ class KodaStore extends ChangeNotifier {
 
   bool isLiked(KodaTrack t) => _likes.any((x) => x.trackKey == t.trackKey);
   bool isOfflineSaved(KodaTrack t) => offline.isSaved(t.trackKey);
+  bool isOfflinePinned(KodaTrack t) => offline.isPinnedManual(t.trackKey);
+  bool isAutoCachedTrack(KodaTrack t) => offline.isAutoCached(t.trackKey);
+
+  List<KodaEditorialPlaylist> get personalPlaylists {
+    final out = <KodaEditorialPlaylist>[];
+    final usedCovers = <String>{};
+    String pickCover(Iterable<KodaTrack> list, {String fallback = ''}) {
+      for (final t in list) {
+        if (t.cover.startsWith('http') && usedCovers.add(t.cover)) return t.cover;
+      }
+      if (fallback.startsWith('http') && usedCovers.add(fallback)) return fallback;
+      for (final t in list) {
+        if (t.cover.startsWith('http')) return t.cover;
+      }
+      return fallback;
+    }
+
+    final seeds = _collectSeedArtists();
+    final exclKeys = _dislikedTrackKeys;
+    final exclTa = _dislikedTitleArtistKeys;
+    bool allowed(KodaTrack t) =>
+        !exclKeys.contains(t.trackKey) &&
+        !exclTa.contains(_titleArtistKey(t)) &&
+        !_dislikedArtists.any((a) => a.toLowerCase() == t.primaryArtist.toLowerCase());
+
+    final dailyTracks = _waveTracks.where(allowed).take(24).toList();
+    if (dailyTracks.isNotEmpty || seeds.isNotEmpty) {
+      final topNames = seeds.take(3).join(', ');
+      out.add(KodaEditorialPlaylist(
+        id: 'pers_daily_mix',
+        title: 'Микс дня',
+        subtitle: topNames.isNotEmpty ? topNames : 'Собран под ваш вкус',
+        source: 'KODA',
+        providerId: 'auto',
+        cover: pickCover(dailyTracks.isNotEmpty ? dailyTracks : _likes),
+        seeds: seeds.take(5).toList(),
+        tracks: dailyTracks,
+      ));
+    }
+
+    final knownArts = {
+      ..._likes.map((t) => KodaTrack.normalizeSearchText(t.primaryArtist)),
+      ..._history.map((e) => KodaTrack.normalizeSearchText(e.track.primaryArtist)),
+    };
+    final discTracks = _waveTracks
+        .where((t) => allowed(t) && !knownArts.contains(KodaTrack.normalizeSearchText(t.primaryArtist)))
+        .take(20)
+        .toList();
+    if (discTracks.length >= 4 || seeds.isNotEmpty) {
+      out.add(KodaEditorialPlaylist(
+        id: 'pers_discover',
+        title: 'Новые открытия',
+        subtitle: 'Свежие имена по вашему вкусу',
+        source: 'KODA',
+        providerId: 'auto',
+        cover: pickCover(discTracks.isNotEmpty ? discTracks : _waveTracks.reversed),
+        seeds: seeds.skip(1).take(4).isNotEmpty ? seeds.skip(1).take(4).toList() : seeds.take(4).toList(),
+        tracks: discTracks,
+      ));
+    }
+
+    final playFreq = <String, int>{};
+    final trackByKey = <String, KodaTrack>{};
+    for (final e in _history) {
+      if (e.skipped || !allowed(e.track)) continue;
+      playFreq[e.track.trackKey] = (playFreq[e.track.trackKey] ?? 0) + (e.completed ? 2 : 1);
+      trackByKey.putIfAbsent(e.track.trackKey, () => e.track);
+    }
+    final repeatSorted = playFreq.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final repeatTracks = <KodaTrack>[
+      ...repeatSorted.map((e) => trackByKey[e.key]!).take(18),
+      ..._likes.where((t) => allowed(t) && !playFreq.containsKey(t.trackKey)).take(10),
+    ].take(22).toList();
+    if (repeatTracks.length >= 3) {
+      out.add(KodaEditorialPlaylist(
+        id: 'pers_on_repeat',
+        title: 'На повторе',
+        subtitle: 'Ваши главные треки сейчас',
+        source: 'KODA',
+        providerId: 'auto',
+        cover: pickCover(repeatTracks),
+        seeds: repeatTracks.map((t) => t.primaryArtist).toSet().take(5).toList(),
+        tracks: repeatTracks,
+      ));
+    }
+
+    final activeShades = tasteShades.where((sh) => sh.weight != KodaTasteWeight.never && sh.artists.isNotEmpty).take(2);
+    for (final sh in activeShades) {
+      final shadeArts = sh.artists.map((a) => KodaTrack.normalizeSearchText(a)).toSet();
+      final matching = <KodaTrack>[
+        ..._waveTracks.where((t) => allowed(t) && shadeArts.contains(KodaTrack.normalizeSearchText(t.primaryArtist))),
+        ..._likes.where((t) => allowed(t) && shadeArts.contains(KodaTrack.normalizeSearchText(t.primaryArtist))),
+      ];
+      final uniq = <KodaTrack>[];
+      final seenK = <String>{};
+      for (final t in matching) {
+        if (seenK.add(t.trackKey)) uniq.add(t);
+      }
+      out.add(KodaEditorialPlaylist(
+        id: 'pers_shade_${sh.id}',
+        title: sh.vibeLabel,
+        subtitle: sh.artists.take(3).join(' · '),
+        source: 'KODA',
+        providerId: 'auto',
+        cover: pickCover(uniq, fallback: sh.sampleCover),
+        seeds: sh.artists.take(5).toList(),
+        tracks: uniq.length >= 8 ? uniq : const [],
+      ));
+    }
+    return out;
+  }
   bool isDownloading(KodaTrack t) => _downloadingKeys.contains(t.trackKey);
   bool isSyncingPlaylist(String id) => _syncingPlaylistIds.contains(id);
   bool isFavoriteArtist(String name) => _favoriteArtists.any((a) => a.name.toLowerCase() == name.trim().toLowerCase());
@@ -372,16 +490,31 @@ class KodaStore extends ChangeNotifier {
 
     audio.playerStateStream.listen((st) {
       final nowPlaying = st.playing;
+      if (st.processingState == ProcessingState.ready && nowPlaying) {
+        _hasRestoredPosition = false;
+        _stallWatchdogTimer?.cancel();
+      }
       if (_isPlaying != nowPlaying) {
         _isPlaying = nowPlaying;
+        if (!nowPlaying && _queue.isNotEmpty) {
+          unawaited(_persistQueueSnapshot());
+        }
         unawaited(_pushNowPlaying());
         notifyListeners();
       }
     });
 
     audio.positionStream.listen((pos) {
+      if (_hasRestoredPosition &&
+          pos == Duration.zero &&
+          audio.player.processingState == ProcessingState.idle) {
+        return;
+      }
+      if (pos.inMilliseconds > 800) {
+        _stallWatchdogTimer?.cancel();
+      }
       positionNotifier.value = pos;
-      if ((pos.inSeconds - _lastQueueSaveSec).abs() >= 8) {
+      if ((pos.inSeconds - _lastQueueSaveSec).abs() >= 6) {
         _lastQueueSaveSec = pos.inSeconds;
         unawaited(_persistQueueSnapshot());
       }
@@ -496,14 +629,27 @@ class KodaStore extends ChangeNotifier {
       final cur = currentTrack;
       if (cur != null) {
         _updateDynamicTint(cur);
-        durationNotifier.value = Duration(seconds: cur.duration);
-        positionNotifier.value = _settings.restoreOnStart == 'queue'
+        final restoredPos = _settings.restoreOnStart == 'queue'
             ? Duration.zero
             : Duration(seconds: snap.positionSec.clamp(0, cur.duration > 0 ? cur.duration : 9999));
+        durationNotifier.value = Duration(seconds: cur.duration);
+        positionNotifier.value = restoredPos;
+        _hasRestoredPosition = restoredPos > Duration.zero;
+        _lastQueueSaveSec = restoredPos.inSeconds;
         audio.updateNowPlayingMeta(cur);
         unawaited(audio.setLockScreenLiked(isLiked(cur)));
+        if (_settings.autoPlayOnStart) {
+          unawaited(_startCurrentTrack(autoPlay: true, startAt: restoredPos));
+        } else {
+          unawaited(_prewarmTrack(cur));
+        }
       }
     } catch (_) {}
+  }
+
+  Future<void> persistSnapshotNow() async {
+    _lastQueueSaveSec = positionNotifier.value.inSeconds;
+    await _persistQueueSnapshot();
   }
 
   Future<void> _persistLocalState() async {
@@ -560,10 +706,16 @@ class KodaStore extends ChangeNotifier {
     return double.parse((ru / sample.length).toStringAsFixed(2));
   }
 
+  static String _titleArtistKey(KodaTrack t) =>
+      '${KodaTrack.normalizeSearchText(t.primaryArtist)}__${KodaTrack.normalizeSearchText(KodaTrack.cleanTitle(t.title))}';
+
   Set<String> get _dislikedTrackKeys => _dislikedTracks.map((t) => t.trackKey).toSet();
+  Set<String> get _dislikedTitleArtistKeys => _dislikedTracks.map(_titleArtistKey).toSet();
 
   List<String> _collectSeedArtists() {
-    final mutedArtists = <String>{};
+    final mutedArtists = <String>{
+      ..._dislikedArtists.map((a) => a.trim().toLowerCase()),
+    };
     for (final sh in tasteShades) {
       if (sh.weight == KodaTasteWeight.never) {
         for (final a in sh.artists) {
@@ -576,22 +728,49 @@ class KodaStore extends ChangeNotifier {
       if (sh.weight == KodaTasteWeight.more) boostedArtists.addAll(sh.artists);
     }
 
-    final pool = <String>[
-      ..._sessionCompleted.take(3).map((t) => t.primaryArtist),
-      ...boostedArtists,
-      ..._favoriteArtists.map((a) => a.name),
-      ..._starterArtists,
-      ..._history.take(18).where((e) => !e.skipped).map((e) => e.track.primaryArtist),
-      ..._likes.take(25).map((t) => t.primaryArtist),
-    ]
-        .where((s) => s.trim().isNotEmpty && !mutedArtists.contains(s.trim().toLowerCase()))
-        .toSet()
-        .toList();
+    final artistScores = <String, double>{};
+    final displayByLow = <String, String>{};
+    void addWeight(String raw, double w) {
+      final clean = raw.trim();
+      final low = clean.toLowerCase();
+      if (clean.isEmpty || mutedArtists.contains(low)) return;
+      displayByLow.putIfAbsent(low, () => clean);
+      artistScores[low] = (artistScores[low] ?? 0.0) + w;
+    }
 
-    // Keep top 2 session/boosted seeds pinned, shuffle the rest for infinite freshness!
-    if (pool.length > 3) {
-      final head = pool.take(2).toList();
-      final tail = pool.skip(2).toList()..shuffle(Random());
+    for (final t in _sessionCompleted.take(4)) {
+      addWeight(t.primaryArtist, 4.0);
+    }
+    for (final a in boostedArtists) {
+      addWeight(a, 3.2);
+    }
+    for (int i = 0; i < _likes.length && i < 60; i++) {
+      final recency = 1.0 + (1.0 - i / 60.0) * 0.9;
+      addWeight(_likes[i].primaryArtist, 2.2 * recency);
+    }
+    for (int i = 0; i < _history.length && i < 40; i++) {
+      final e = _history[i];
+      if (e.skipped) continue;
+      if (e.completed || e.listenedSec >= 25) {
+        final recency = 1.0 + (1.0 - i / 40.0) * 0.8;
+        addWeight(e.track.primaryArtist, (e.completed ? 2.1 : 1.3) * recency);
+      }
+    }
+    for (final a in _favoriteArtists) {
+      addWeight(a.name, 2.6);
+    }
+    if (artistScores.length < 5) {
+      for (final s in _starterArtists) {
+        addWeight(s, 1.4);
+      }
+    }
+
+    final rankedLows = artistScores.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final pool = rankedLows.map((e) => displayByLow[e.key]!).toList();
+
+    if (pool.length > 4) {
+      final head = pool.take(3).toList();
+      final tail = pool.skip(3).take(12).toList()..shuffle(Random());
       return [...head, ...tail].take(8).toList();
     }
     return pool.take(8).toList();
@@ -617,7 +796,9 @@ class KodaStore extends ChangeNotifier {
   }
 
   List<KodaTrack> _collectDiverseSeedTracks() {
-    final mutedArtists = <String>{};
+    final mutedArtists = <String>{
+      ..._dislikedArtists.map((a) => a.trim().toLowerCase()),
+    };
     final boostedArtists = <String>{};
     for (final sh in tasteShades) {
       if (sh.weight == KodaTasteWeight.never) {
@@ -626,18 +807,24 @@ class KodaStore extends ChangeNotifier {
         boostedArtists.addAll(sh.artists.map((a) => a.toLowerCase()));
       }
     }
+    final exclKeys = _dislikedTrackKeys;
+    final exclTa = _dislikedTitleArtistKeys;
 
+    final recentLikes = _likes.take(24).toList();
+    final olderLikes = _likes.skip(24).take(40).toList()..shuffle(Random());
     final candidates = <KodaTrack>[
       ..._sessionCompleted,
       ..._likes.where((t) => boostedArtists.contains(t.primaryArtist.toLowerCase())),
-      ..._likes,
+      ...recentLikes,
       ..._history.where((e) => !e.skipped && e.listenedSec >= 25).map((e) => e.track),
+      ...olderLikes,
     ];
     final out = <KodaTrack>[];
     final seenArts = <String>{};
     for (final t in candidates) {
       final low = t.primaryArtist.toLowerCase();
       if (low.isEmpty || mutedArtists.contains(low)) continue;
+      if (exclKeys.contains(t.trackKey) || exclTa.contains(_titleArtistKey(t))) continue;
       if (seenArts.add(low)) {
         out.add(t);
         if (out.length >= 6) break;
@@ -672,10 +859,25 @@ class KodaStore extends ChangeNotifier {
 
   Future<void> restoreDislikedTrack(String trackKey) async {
     hapticLight();
+    String? restoredArtist;
+    for (final t in _dislikedTracks) {
+      if (t.trackKey == trackKey) {
+        restoredArtist = t.primaryArtist.trim();
+        break;
+      }
+    }
     _dislikedTracks.removeWhere((t) => t.trackKey == trackKey);
+    if (restoredArtist != null && restoredArtist.isNotEmpty) {
+      final low = restoredArtist.toLowerCase();
+      final stillHasDisliked = _dislikedTracks.any((t) => t.primaryArtist.trim().toLowerCase() == low);
+      if (!stillHasDisliked) {
+        _dislikedArtists.removeWhere((a) => a.trim().toLowerCase() == low);
+      }
+    }
     notifyListeners();
     await _persistLocalState();
     showToast('Трек возвращён в рекомендации');
+    unawaited(refreshWave(startPlayback: false, syncActiveWaveQueue: true));
   }
 
   Future<void> updateWaveConfig(KodaWaveConfig next, {bool relaunch = false}) async {
@@ -729,6 +931,9 @@ class KodaStore extends ChangeNotifier {
         shadeWeights: _shadeWeights,
         excludeTrackKeys: _dislikedTrackKeys,
         excludeArtistIds: _dislikedArtists.map(KodaTrack.normalizeSearchText).toSet(),
+        excludeTitleArtistKeys: _dislikedTitleArtistKeys,
+        tasteGenreTracks: _likes,
+        langRatioRu: _computeRuRatio(),
         targetSize: 30,
       );
 
@@ -789,6 +994,9 @@ class KodaStore extends ChangeNotifier {
       shadeWeights: _shadeWeights,
       excludeTrackKeys: {..._dislikedTrackKeys, seed.trackKey},
       excludeArtistIds: _dislikedArtists.map(KodaTrack.normalizeSearchText).toSet(),
+      excludeTitleArtistKeys: _dislikedTitleArtistKeys,
+      tasteGenreTracks: _likes,
+      langRatioRu: _computeRuRatio(),
       targetSize: 26,
       isSeedTrackRadio: true,
     );
@@ -840,6 +1048,9 @@ class KodaStore extends ChangeNotifier {
         shadeWeights: _shadeWeights,
         excludeTrackKeys: {..._dislikedTrackKeys, ...existingKeys},
         excludeArtistIds: _dislikedArtists.map(KodaTrack.normalizeSearchText).toSet(),
+        excludeTitleArtistKeys: _dislikedTitleArtistKeys,
+        tasteGenreTracks: _likes,
+        langRatioRu: _computeRuRatio(),
         targetSize: 16,
       );
 
@@ -964,13 +1175,18 @@ class KodaStore extends ChangeNotifier {
     bool forceRefresh = false,
     Duration? startAt,
     bool? uncensoredOverride,
+    bool isAutoFallback = false,
   }) async {
     final track = currentTrack;
     if (track == null) return;
 
     final seq = ++_playSeq;
+    _stallWatchdogTimer?.cancel();
+    _prefetchTimer?.cancel();
+    _autoCacheTimer?.cancel();
+    _hasRestoredPosition = false;
     _loadingTrack = true;
-    _currentTrackUncensored = uncensoredOverride ?? _settings.uncensoredMode;
+    _currentTrackUncensored = uncensoredOverride ?? _preferredUncensoredByTrack[track.trackKey] ?? _settings.uncensoredMode;
     _updateDynamicTint(track);
     unawaited(ensureArtistPic(track.primaryArtist));
     final nextTr = nextUpTrack;
@@ -980,6 +1196,8 @@ class KodaStore extends ChangeNotifier {
     unawaited(audio.setLockScreenLiked(isLiked(track)));
     unawaited(_syncNativeWidget());
     notifyListeners();
+
+    String? resolvedStreamUrl;
 
     try {
       final localPath = offline.localFilePath(track.trackKey);
@@ -1001,13 +1219,35 @@ class KodaStore extends ChangeNotifier {
           quality: _settings.audioQuality,
         );
         if (seq != _playSeq) return;
+
+        if (info == null && !isAutoFallback && uncensoredOverride == null) {
+          final altUncensored = !_currentTrackUncensored;
+          final altKey = '${track.trackKey}::${altUncensored ? 'u' : 'c'}';
+          final altInfo = _streamCache[altKey] ??
+              await api.resolveStream(
+                track,
+                uncensored: altUncensored,
+                refresh: true,
+                quality: _settings.audioQuality,
+              );
+          if (seq != _playSeq) return;
+          if (altInfo != null) {
+            _currentTrackUncensored = altUncensored;
+            _preferredUncensoredByTrack[track.trackKey] = altUncensored;
+            info = altInfo;
+            _streamCache[altKey] = altInfo;
+            showToast(altUncensored ? 'Переключено на Оригинал' : 'Переключено на Стандарт');
+          }
+        }
+
         if (info == null) {
           _loadingTrack = false;
           notifyListeners();
           showToast('Не удалось загрузить поток трека');
           return;
         }
-        _streamCache[cacheKey] = info;
+        _streamCache['${track.trackKey}::${_currentTrackUncensored ? 'u' : 'c'}'] = info;
+        resolvedStreamUrl = info.url;
         if (info.duration > 0 && track.duration <= 0) {
           _queue[_queueIndex] = track.copyWith(duration: info.duration);
         }
@@ -1018,6 +1258,26 @@ class KodaStore extends ChangeNotifier {
           crossfadeSec: _settings.crossfadeSec,
           startPosition: startAt,
         );
+
+        if (autoPlay && !isAutoFallback && uncensoredOverride == null) {
+          _stallWatchdogTimer = Timer(const Duration(milliseconds: 6500), () {
+            if (seq != _playSeq) return;
+            final stalled = positionNotifier.value.inMilliseconds < 900 &&
+                (audio.isBufferingOrLoading || !_isPlaying);
+            if (stalled) {
+              final altMode = !_currentTrackUncensored;
+              _preferredUncensoredByTrack[track.trackKey] = altMode;
+              showToast(altMode ? 'Зависло — переключаем на Оригинал...' : 'Зависло — переключаем на Стандарт...');
+              unawaited(_startCurrentTrack(
+                autoPlay: true,
+                forceRefresh: true,
+                startAt: startAt,
+                uncensoredOverride: altMode,
+                isAutoFallback: true,
+              ));
+            }
+          });
+        }
       }
 
       if (seq != _playSeq) return;
@@ -1025,19 +1285,49 @@ class KodaStore extends ChangeNotifier {
       unawaited(_persistQueueSnapshot());
       unawaited(_pushNowPlaying());
       unawaited(_ensureInfiniteWaveTail());
-      unawaited(_prefetchNextTrack());
+      _schedulePrefetchNextTrack(seq);
       if (!track.cover.startsWith('http')) unawaited(_hydrateCoverAt(_queueIndex, track));
-      if (_settings.autoDownloadOnPlay && !isOfflineSaved(track)) {
-        unawaited(toggleOfflineDownload(track, silent: true));
+
+      if (_settings.autoDownloadOnPlay && !isOfflineSaved(track) && resolvedStreamUrl != null) {
+        final urlToCache = resolvedStreamUrl;
+        _autoCacheTimer = Timer(const Duration(seconds: 5), () {
+          if (seq != _playSeq || currentTrack?.trackKey != track.trackKey) return;
+          if (isOfflineSaved(track)) return;
+          unawaited(_autoCacheTrackWithUrl(track, urlToCache));
+        });
       }
       notifyListeners();
     } catch (_) {
-      if (seq == _playSeq) {
-        _loadingTrack = false;
-        notifyListeners();
-        showToast('Ошибка воспроизведения');
+      if (seq != _playSeq) return;
+      if (!isAutoFallback && uncensoredOverride == null) {
+        final altMode = !_currentTrackUncensored;
+        _preferredUncensoredByTrack[track.trackKey] = altMode;
+        showToast(altMode ? 'Повтор в режиме Оригинал...' : 'Повтор в режиме Стандарт...');
+        await _startCurrentTrack(
+          autoPlay: autoPlay,
+          forceRefresh: true,
+          startAt: startAt,
+          uncensoredOverride: altMode,
+          isAutoFallback: true,
+        );
+        return;
       }
+      _loadingTrack = false;
+      notifyListeners();
+      showToast('Ошибка воспроизведения');
     }
+  }
+
+  Future<void> _autoCacheTrackWithUrl(KodaTrack track, String streamUrl) async {
+    if (isOfflineSaved(track) || _downloadingKeys.contains(track.trackKey)) return;
+    if (streamUrl.contains('.m3u8')) return;
+    final ok = await offline.saveTrack(
+      track,
+      streamUrl,
+      limitGb: _settings.offlineLimitGb,
+      isAutoCache: true,
+    );
+    if (ok) notifyListeners();
   }
 
   Future<void> toggleUncensoredCurrentTrack() async {
@@ -1045,6 +1335,7 @@ class KodaStore extends ChangeNotifier {
     if (cur == null) return;
     hapticMedium();
     final nextUncensored = !_currentTrackUncensored;
+    _preferredUncensoredByTrack[cur.trackKey] = nextUncensored;
     final resumePos = positionNotifier.value;
     showToast(nextUncensored ? 'Ищем оригинал без цензуры...' : 'Переключаем на стандарт...');
     await _startCurrentTrack(
@@ -1083,19 +1374,24 @@ class KodaStore extends ChangeNotifier {
 
   Future<void> _prewarmTrack(KodaTrack track) async {
     if (isOfflineSaved(track)) return;
-    final key = '${track.trackKey}::${_settings.uncensoredMode ? 'u' : 'c'}';
+    final mode = _preferredUncensoredByTrack[track.trackKey] ?? _settings.uncensoredMode;
+    final key = '${track.trackKey}::${mode ? 'u' : 'c'}';
     if (_streamCache.containsKey(key)) return;
-    final info = await api.resolveStream(track, uncensored: _settings.uncensoredMode, quality: _settings.audioQuality);
+    final info = await api.resolveStream(track, uncensored: mode, quality: _settings.audioQuality);
     if (info != null) _streamCache[key] = info;
   }
 
-  /// Aggressively pre-resolves the next 2 tracks in parallel so skipping feels instantaneous!
+  void _schedulePrefetchNextTrack(int seq) {
+    _prefetchTimer?.cancel();
+    _prefetchTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (seq != _playSeq) return;
+      unawaited(_prefetchNextTrack());
+    });
+  }
+
   Future<void> _prefetchNextTrack() async {
-    final targets = <KodaTrack>[];
-    if (_queueIndex + 1 < _queue.length) targets.add(_queue[_queueIndex + 1]);
-    if (_queueIndex + 2 < _queue.length) targets.add(_queue[_queueIndex + 2]);
-    if (targets.isEmpty) return;
-    await Future.wait(targets.map(_prewarmTrack));
+    if (_queueIndex + 1 >= _queue.length) return;
+    await _prewarmTrack(_queue[_queueIndex + 1]);
   }
 
   void _recordCurrentOutcome({required bool skipped}) {
@@ -1216,8 +1512,11 @@ class KodaStore extends ChangeNotifier {
   }
 
   Future<void> seekTo(Duration position) async {
+    _hasRestoredPosition = false;
     positionNotifier.value = position;
     await audio.seek(position);
+    _lastQueueSaveSec = position.inSeconds;
+    unawaited(_persistQueueSnapshot());
   }
 
   void toggleShuffle() {
@@ -1241,22 +1540,71 @@ class KodaStore extends ChangeNotifier {
   Future<void> dislikeCurrentTrack() async {
     final cur = currentTrack;
     if (cur == null) return;
+    await dislikeTrack(cur);
+  }
+
+  Future<void> dislikeTrack(KodaTrack target, {bool hideArtist = false}) async {
     hapticMedium();
-    if (!_dislikedTracks.any((t) => t.trackKey == cur.trackKey)) {
-      _dislikedTracks.insert(0, cur);
+    final targetTa = _titleArtistKey(target);
+    final isCur = currentTrack?.trackKey == target.trackKey;
+
+    if (!_dislikedTracks.any((t) => t.trackKey == target.trackKey || _titleArtistKey(t) == targetTa)) {
+      _dislikedTracks.insert(0, target);
     }
-    final art = cur.primaryArtist.trim();
-    if (art.isNotEmpty && !_dislikedArtists.any((a) => a.toLowerCase() == art.toLowerCase())) {
-      _dislikedArtists.insert(0, art);
+    _sessionSkipped.insert(0, target);
+    if (_sessionSkipped.length > 20) _sessionSkipped.removeLast();
+    _skipTrackCounts[target.trackKey] = (_skipTrackCounts[target.trackKey] ?? 0) + 3;
+
+    final art = target.primaryArtist.trim();
+    final artLow = art.toLowerCase();
+    bool artistNowHidden = false;
+    if (art.isNotEmpty) {
+      _skipArtistCounts[KodaTrack.normalizeSearchText(art)] =
+          (_skipArtistCounts[KodaTrack.normalizeSearchText(art)] ?? 0) + 2;
+      final artistDislikeCount = _dislikedTracks.where((t) => t.primaryArtist.trim().toLowerCase() == artLow).length;
+      if (hideArtist || artistDislikeCount >= 2) {
+        if (!_dislikedArtists.any((a) => a.toLowerCase() == artLow)) {
+          _dislikedArtists.insert(0, art);
+        }
+        artistNowHidden = true;
+      }
     }
-    if (art.isNotEmpty && _queueIndex + 1 < _queue.length) {
+
+    bool shouldRemove(KodaTrack t) {
+      if (t.trackKey == target.trackKey || _titleArtistKey(t) == targetTa) return true;
+      if (artistNowHidden && artLow.isNotEmpty && t.primaryArtist.trim().toLowerCase() == artLow) return true;
+      return false;
+    }
+
+    if (_queueIndex + 1 < _queue.length) {
       final head = _queue.sublist(0, _queueIndex + 1);
-      final tail = _queue.sublist(_queueIndex + 1).where((t) => t.primaryArtist.toLowerCase() != art.toLowerCase()).toList();
+      final tail = _queue.sublist(_queueIndex + 1).where((t) => !shouldRemove(t)).toList();
       _queue = [...head, ...tail];
     }
+    _waveTracks = _waveTracks.where((t) => !shouldRemove(t)).toList();
+    _nicheTracks = _nicheTracks.where((t) => !shouldRemove(t)).toList();
+    if (_similarFeed != null) {
+      _similarFeed = KodaSimilarFeed(
+        seedArtistName: _similarFeed!.seedArtistName,
+        seedArtistPic: _similarFeed!.seedArtistPic,
+        tracks: _similarFeed!.tracks.where((t) => !shouldRemove(t)).toList(),
+        relatedArtists: _similarFeed!.relatedArtists,
+      );
+    }
+
     unawaited(_persistLocalState());
-    showToast('Убрано из волны (можно вернуть во «Вкусе»)');
-    await nextTrack(userInitiated: true);
+    unawaited(_persistQueueSnapshot());
+    notifyListeners();
+
+    showToast(
+      artistNowHidden
+          ? 'Скрыт исполнитель «$art» (вернуть во «Вкусе»)'
+          : 'Трек скрыт из рекомендаций (вернуть во «Вкусе»)',
+    );
+
+    if (isCur) {
+      await nextTrack(userInitiated: true);
+    }
   }
 
   // ==================== AUDIO FX & OFFICIAL COMBO PRESETS ====================
@@ -1345,9 +1693,15 @@ class KodaStore extends ChangeNotifier {
   }
 
   Future<void> toggleOfflineDownload(KodaTrack track, {bool silent = false}) async {
-    if (isOfflineSaved(track)) {
+    if (offline.isPinnedManual(track.trackKey)) {
       await offline.removeTrack(track.trackKey);
-      if (!silent) showToast('Удалено из офлайна');
+      if (!silent) showToast('Удалено из скачанного');
+      notifyListeners();
+      return;
+    }
+    if (offline.isAutoCached(track.trackKey)) {
+      await offline.promoteToManual(track.trackKey);
+      if (!silent) showToast('Закреплено в скачанном');
       notifyListeners();
       return;
     }
@@ -1355,9 +1709,15 @@ class KodaStore extends ChangeNotifier {
     _downloadingKeys.add(track.trackKey);
     notifyListeners();
     try {
-      final info = await api.resolveStream(track, uncensored: _settings.uncensoredMode, forceCache: true);
+      final mode = _preferredUncensoredByTrack[track.trackKey] ?? _settings.uncensoredMode;
+      final info = await api.resolveStream(track, uncensored: mode, forceCache: true);
       if (info != null) {
-        final ok = await offline.saveTrack(track, info.url, limitGb: _settings.offlineLimitGb);
+        final ok = await offline.saveTrack(
+          track,
+          info.url,
+          limitGb: _settings.offlineLimitGb,
+          isAutoCache: false,
+        );
         if (!silent) showToast(ok ? 'Сохранено офлайн' : 'Не удалось сохранить трек');
       } else if (!silent) {
         showToast('Поток недоступен для скачивания');
@@ -1366,6 +1726,12 @@ class KodaStore extends ChangeNotifier {
       _downloadingKeys.remove(track.trackKey);
       notifyListeners();
     }
+  }
+
+  Future<void> clearAutoCacheOnly() async {
+    await offline.clearAutoCacheOnly();
+    showToast('Автокэш треков очищен');
+    notifyListeners();
   }
 
   Future<void> downloadAllTracks(List<KodaTrack> list, String label) async {
@@ -1560,17 +1926,55 @@ class KodaStore extends ChangeNotifier {
       final seeds = _collectSeedArtists();
       final anchorArtist = seeds.isNotEmpty ? seeds.first : 'Kai Angel';
       final anchorPic = cachedArtistPic(anchorArtist) ?? '';
+      final nicheSeeds = seeds.skip(1).take(3).toList();
+      if (nicheSeeds.isEmpty) nicheSeeds.add(anchorArtist);
 
-      final results = await Future.wait([
-        api.fetchSimilarFeedForArtist(anchorArtist, initialPic: anchorPic),
-        api.soundcloud.searchTracks('${seeds.length > 1 ? seeds[1] : anchorArtist} underground', limit: 12),
-      ]);
+      final simFut = api.fetchSimilarFeedForArtist(anchorArtist, initialPic: anchorPic);
+      final nicheFuts = nicheSeeds.map((s) => api.soundcloud.searchTracks('$s underground', limit: 8));
+      final results = await Future.wait<dynamic>([simFut, ...nicheFuts]);
 
       final sim = results[0] as KodaSimilarFeed;
-      final niche = results[1] as List<KodaTrack>;
-      if (!sim.isEmpty) _similarFeed = sim;
-      if (niche.isNotEmpty) {
-        _nicheTracks = niche.where((t) => t.cover.startsWith('http')).take(10).toList();
+      final exclKeys = _dislikedTrackKeys;
+      final exclTa = _dislikedTitleArtistKeys;
+      final exclArts = _dislikedArtists.map((a) => a.trim().toLowerCase()).toSet();
+
+      if (!sim.isEmpty) {
+        _similarFeed = KodaSimilarFeed(
+          seedArtistName: sim.seedArtistName,
+          seedArtistPic: sim.seedArtistPic,
+          tracks: sim.tracks
+              .where((t) =>
+                  !exclKeys.contains(t.trackKey) &&
+                  !exclTa.contains(_titleArtistKey(t)) &&
+                  !exclArts.contains(t.primaryArtist.trim().toLowerCase()))
+              .toList(),
+          relatedArtists: sim.relatedArtists,
+        );
+      }
+
+      final rawNiche = <KodaTrack>[];
+      for (int i = 1; i < results.length; i++) {
+        rawNiche.addAll(results[i] as List<KodaTrack>);
+      }
+      rawNiche.shuffle(Random());
+      final dedupNiche = <KodaTrack>[];
+      final seenArtists = <String>{};
+      final seenTitles = <String>{};
+      final seenCovers = <String>{};
+      for (final t in rawNiche) {
+        if (!t.cover.startsWith('http') || !isTracklikeTrack(t)) continue;
+        final artKey = KodaTrack.normalizeSearchText(t.primaryArtist);
+        final titKey = KodaTrack.normalizeSearchText(KodaTrack.cleanTitle(t.title));
+        if (artKey.isEmpty || exclKeys.contains(t.trackKey) || exclTa.contains(_titleArtistKey(t))) continue;
+        if (exclArts.contains(t.primaryArtist.trim().toLowerCase())) continue;
+        if (!seenArtists.add(artKey)) continue;
+        if (titKey.length >= 3 && !seenTitles.add(titKey)) continue;
+        if (!seenCovers.add(t.cover)) continue;
+        dedupNiche.add(t);
+        if (dedupNiche.length >= 10) break;
+      }
+      if (dedupNiche.isNotEmpty) {
+        _nicheTracks = dedupNiche;
       }
     } catch (_) {}
     _loadingHomeDiscovery = false;
@@ -1795,11 +2199,20 @@ class KodaStore extends ChangeNotifier {
     unawaited(_syncNativeWidget());
     if (_sessionToken.isEmpty) return;
     if (_settings.hideNowPlaying || _settings.privateSession) {
-      await api.updateNowPlaying(_sessionToken, null, isPlaying: false);
+      if (_lastNowPlayingSig != 'hidden') {
+        _lastNowPlayingSig = 'hidden';
+        await api.updateNowPlaying(_sessionToken, null, isPlaying: false);
+      }
       return;
     }
     final cur = currentTrack;
-    if (cur != null) await api.updateNowPlaying(_sessionToken, cur, isPlaying: _isPlaying);
+    if (cur == null) return;
+    final sig = '${cur.trackKey}|$_isPlaying';
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (sig == _lastNowPlayingSig && (nowMs - _lastNowPlayingMs) < 12000) return;
+    _lastNowPlayingSig = sig;
+    _lastNowPlayingMs = nowMs;
+    await api.updateNowPlaying(_sessionToken, cur, isPlaying: _isPlaying);
   }
 
   Future<({List<KodaFriend> users, String? error})> searchUsers(String q) => api.searchUsers(_sessionToken, q);
@@ -1854,7 +2267,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '5.7.0',
+        'version': '5.8.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),

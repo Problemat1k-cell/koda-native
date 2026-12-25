@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_icons.dart';
@@ -27,9 +28,13 @@ class KodaLyricsScreen extends StatefulWidget {
   State<KodaLyricsScreen> createState() => _KodaLyricsScreenState();
 }
 
-class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerProviderStateMixin {
+class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProviderStateMixin {
   final ScrollController _scrollCtrl = ScrollController();
   late final AnimationController _introPulseCtrl;
+  late final Ticker _smoothTicker;
+  final ValueNotifier<Duration> _smoothPosNotifier = ValueNotifier(Duration.zero);
+  Duration _anchorAudioPos = Duration.zero;
+  DateTime _anchorWallTime = DateTime.now();
 
   List<GlobalKey> _lineKeys = [];
   KodaLyricsResult _result = const KodaLyricsResult();
@@ -47,21 +52,50 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
   void initState() {
     super.initState();
     _introPulseCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+    _anchorAudioPos = widget.store.positionNotifier.value;
+    _smoothPosNotifier.value = _anchorAudioPos;
+    _smoothTicker = createTicker(_onFrameTick);
     widget.store.positionNotifier.addListener(_onPositionTick);
     widget.store.addListener(_onStoreChanged);
     _loadLyrics();
     _scheduleAutoHide();
+    _syncTickerState();
   }
 
   @override
   void dispose() {
     _resumeAutoTimer?.cancel();
     _autoHideTimer?.cancel();
+    _smoothTicker.dispose();
+    _smoothPosNotifier.dispose();
     _introPulseCtrl.dispose();
     widget.store.positionNotifier.removeListener(_onPositionTick);
     widget.store.removeListener(_onStoreChanged);
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncTickerState() {
+    final shouldRun = widget.store.isPlaying && _result.synced && _result.lines.isNotEmpty;
+    if (shouldRun && !_smoothTicker.isActive) {
+      _anchorAudioPos = widget.store.positionNotifier.value;
+      _anchorWallTime = DateTime.now();
+      _smoothTicker.start();
+    } else if (!shouldRun && _smoothTicker.isActive) {
+      _smoothTicker.stop();
+      _smoothPosNotifier.value = widget.store.positionNotifier.value;
+    }
+  }
+
+  void _onFrameTick(Duration _) {
+    if (!mounted || !widget.store.isPlaying || !_result.synced) return;
+    final rate = widget.store.fx.effectiveRate.clamp(0.5, 2.0);
+    final elapsedMs = (DateTime.now().difference(_anchorWallTime).inMilliseconds * rate).round();
+    final clampedDelta = elapsedMs.clamp(0, 320);
+    final interp = Duration(milliseconds: _anchorAudioPos.inMilliseconds + clampedDelta);
+    if (interp != _smoothPosNotifier.value) {
+      _smoothPosNotifier.value = interp;
+    }
   }
 
   void _scheduleAutoHide() {
@@ -91,6 +125,7 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
     if (cur != null && cur.trackKey != _loadedKey) {
       _loadLyrics();
     }
+    _syncTickerState();
     if (!widget.store.isPlaying && !_chromeVisible) {
       setState(() => _chromeVisible = true);
       _autoHideTimer?.cancel();
@@ -113,13 +148,17 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
         _chromeVisible = true;
       });
     }
-    final res = await widget.store.api.fetchLyrics(cur);
+    final actualDurSec = widget.store.durationNotifier.value.inSeconds > 20
+        ? widget.store.durationNotifier.value.inSeconds
+        : cur.duration;
+    final res = await widget.store.api.fetchLyrics(cur, actualDurationSec: actualDurSec);
     if (!mounted || cur.trackKey != _loadedKey) return;
     setState(() {
       _loading = false;
       _result = res;
       _lineKeys = List.generate(res.lines.length, (_) => GlobalKey());
     });
+    _syncTickerState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _onPositionTick();
       _scheduleAutoHide();
@@ -146,9 +185,14 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
   }
 
   void _onPositionTick() {
+    final rawPos = widget.store.positionNotifier.value;
+    _anchorAudioPos = rawPos;
+    _anchorWallTime = DateTime.now();
+    _smoothPosNotifier.value = rawPos;
+
     final cur = widget.store.currentTrack;
     if (!mounted || cur == null || !_result.synced || _result.lines.isEmpty) return;
-    final idx = _activeIndexAt(_effectivePosition(widget.store.positionNotifier.value, cur.trackKey));
+    final idx = _activeIndexAt(_effectivePosition(rawPos, cur.trackKey));
     if (idx != _lastActiveIdx) {
       _lastActiveIdx = idx;
       if (!_userScrolled && idx >= 0 && idx < _lineKeys.length) {
@@ -163,8 +207,8 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
     if (ctx != null) {
       Scrollable.ensureVisible(
         ctx,
-        alignment: 0.32,
-        duration: const Duration(milliseconds: 420),
+        alignment: 0.27,
+        duration: const Duration(milliseconds: 460),
         curve: Curves.easeOutCubic,
       );
     }
@@ -430,37 +474,40 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
         style: baseStyle.copyWith(color: Colors.white, shadows: activeGlow),
       );
     } else {
-      // Smooth continuous karaoke fill across individual characters of the active line!
-      final spanMs = math.max(350, line.endTime.inMilliseconds - line.time.inMilliseconds);
-      final elapsedMs = (pos.inMilliseconds - line.time.inMilliseconds).clamp(0, spanMs);
-      final progress = (elapsedMs / spanMs).clamp(0.0, 1.0);
-      final fullText = line.text;
-      final exactCharPos = progress * fullText.length;
-      final solidCount = exactCharPos.floor().clamp(0, fullText.length);
-      final fracChar = exactCharPos - solidCount;
-
-      final spans = <InlineSpan>[];
-      if (solidCount > 0) {
-        spans.add(TextSpan(
-          text: fullText.substring(0, solidCount),
-          style: baseStyle.copyWith(color: Colors.white, shadows: activeGlow),
-        ));
-      }
-      if (solidCount < fullText.length) {
-        // Soft transitional character between sung and unsung (eliminates jerky word jump!)
-        final transAlpha = (0.34 + 0.66 * fracChar).clamp(0.34, 1.0);
-        spans.add(TextSpan(
-          text: fullText.substring(solidCount, solidCount + 1),
-          style: baseStyle.copyWith(color: Colors.white.withValues(alpha: transAlpha)),
-        ));
-        if (solidCount + 1 < fullText.length) {
-          spans.add(TextSpan(
-            text: fullText.substring(solidCount + 1),
-            style: baseStyle.copyWith(color: Colors.white.withValues(alpha: 0.34)),
-          ));
+      double progress = 0.0;
+      if (line.words.isNotEmpty && line.words.last.end > line.time) {
+        final totalChars = line.text.length.clamp(1, 500);
+        double weightedPos = 0.0;
+        int charCursor = 0;
+        for (int wi = 0; wi < line.words.length; wi++) {
+          final w = line.words[wi];
+          final wLen = w.text.length + (wi < line.words.length - 1 ? 1 : 0);
+          if (pos >= w.end) {
+            charCursor += wLen;
+            weightedPos = charCursor.toDouble();
+          } else if (pos > w.start) {
+            final wSpan = math.max(80, w.end.inMilliseconds - w.start.inMilliseconds);
+            final wFrac = ((pos.inMilliseconds - w.start.inMilliseconds) / wSpan).clamp(0.0, 1.0);
+            weightedPos = charCursor + wLen * wFrac;
+            break;
+          } else {
+            weightedPos = charCursor.toDouble();
+            break;
+          }
         }
+        progress = (weightedPos / totalChars).clamp(0.0, 1.0);
+      } else {
+        final spanMs = math.max(350, line.endTime.inMilliseconds - line.time.inMilliseconds);
+        final elapsedMs = (pos.inMilliseconds - line.time.inMilliseconds).clamp(0, spanMs);
+        progress = (elapsedMs / spanMs).clamp(0.0, 1.0);
       }
-      textWidget = RichText(textAlign: align, text: TextSpan(children: spans));
+
+      textWidget = _SmoothGradientLyricLine(
+        text: line.text,
+        style: baseStyle.copyWith(color: Colors.white),
+        textAlign: align,
+        progress: progress,
+      );
     }
 
     // Soft Apple Music / Dotify depth blur on distant inactive lines
@@ -622,11 +669,20 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
                                   return false;
                                 },
                                 child: ValueListenableBuilder<Duration>(
-                                  valueListenable: widget.store.positionNotifier,
+                                  valueListenable: _smoothPosNotifier,
                                   builder: (_, rawPos, __) {
                                     final pos = _effectivePosition(rawPos, track.trackKey);
                                     final activeIdx = _activeIndexAt(pos);
                                     final inIntro = _result.synced && activeIdx == -1;
+                                    final activeLine = (activeIdx >= 0 && activeIdx < _result.lines.length)
+                                        ? _result.lines[activeIdx]
+                                        : null;
+                                    final inInstrumentalBreak = _result.synced &&
+                                        activeLine != null &&
+                                        activeLine.nextLineTime != null &&
+                                        (activeLine.nextLineTime!.inMilliseconds - activeLine.endTime.inMilliseconds) >= 4200 &&
+                                        pos.inMilliseconds > activeLine.endTime.inMilliseconds + 700 &&
+                                        pos.inMilliseconds < activeLine.nextLineTime!.inMilliseconds - 350;
 
                                     return SingleChildScrollView(
                                       controller: _scrollCtrl,
@@ -666,7 +722,16 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
                                                   alignment: centered ? Alignment.center : Alignment.centerLeft,
                                                   duration: const Duration(milliseconds: 240),
                                                   curve: Curves.easeOutCubic,
-                                                  child: _buildLyricLineWidget(line, pos, isAct, isPast, dist, s, fontSize),
+                                                  child: Column(
+                                                    crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                                                    children: [
+                                                      _buildLyricLineWidget(line, pos, isAct, isPast, dist, s, fontSize),
+                                                      if (isAct && inInstrumentalBreak) ...[
+                                                        const SizedBox(height: 16),
+                                                        _buildIntroDots(centered),
+                                                      ],
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             );
@@ -1049,6 +1114,124 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with SingleTickerPr
         decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
         child: Text(label, style: KodaType.monoStyle(Colors.white, size: 11, weight: FontWeight.w700)),
       ),
+    );
+  }
+}
+
+
+class _SmoothGradientLyricLine extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+  final TextAlign textAlign;
+  final double progress;
+
+  const _SmoothGradientLyricLine({
+    required this.text,
+    required this.style,
+    required this.textAlign,
+    required this.progress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final textDirection = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 320.0;
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: style),
+          textAlign: textAlign,
+          textDirection: textDirection,
+          textScaler: textScaler,
+        )..layout(maxWidth: maxW);
+
+        final metrics = painter.computeLineMetrics();
+        if (metrics.isEmpty) {
+          return Text(text, textAlign: textAlign, style: style);
+        }
+
+        final lineWidths = metrics.map((m) => math.max(1.0, m.width)).toList();
+        final totalWidth = lineWidths.fold<double>(0.0, (a, b) => a + b);
+        final targetPx = progress.clamp(0.0, 1.0) * totalWidth;
+
+        final visualLines = <({String sub, double width, double fillFrac})>[];
+        double accW = 0.0;
+        int prevEnd = 0;
+        for (int i = 0; i < metrics.length; i++) {
+          final m = metrics[i];
+          final yCenter = m.baseline - m.ascent * 0.4;
+          int endOffset;
+          if (i == metrics.length - 1) {
+            endOffset = text.length;
+          } else {
+            final endPos = painter.getPositionForOffset(Offset(m.left + m.width + 2.0, yCenter));
+            endOffset = endPos.offset.clamp(prevEnd, text.length);
+            while (endOffset < text.length && text[endOffset] == ' ') {
+              endOffset++;
+            }
+          }
+          final sub = text.substring(prevEnd, endOffset).trimRight();
+          prevEnd = endOffset;
+
+          final lw = lineWidths[i];
+          final frac = ((targetPx - accW) / lw).clamp(0.0, 1.0);
+          accW += lw;
+          if (sub.isNotEmpty) {
+            visualLines.add((sub: sub, width: lw, fillFrac: frac));
+          }
+        }
+
+        final crossAlign = textAlign == TextAlign.center ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+        final softGlow = [
+          Shadow(color: Colors.white.withValues(alpha: 0.24), blurRadius: 14),
+        ];
+
+        return Column(
+          crossAxisAlignment: crossAlign,
+          mainAxisSize: MainAxisSize.min,
+          children: visualLines.map((vl) {
+            if (vl.fillFrac >= 0.999) {
+              return Text(
+                vl.sub,
+                textAlign: textAlign,
+                style: style.copyWith(color: Colors.white, shadows: softGlow),
+              );
+            }
+            if (vl.fillFrac <= 0.001) {
+              return Text(
+                vl.sub,
+                textAlign: textAlign,
+                style: style.copyWith(color: Colors.white.withValues(alpha: 0.34)),
+              );
+            }
+            final feather = (28.0 / math.max(60.0, vl.width)).clamp(0.06, 0.24);
+            final s1 = (vl.fillFrac - feather * 0.45).clamp(0.0, 1.0);
+            final s2 = (vl.fillFrac + feather * 0.55).clamp(s1 + 0.001, 1.0);
+
+            return ShaderMask(
+              blendMode: BlendMode.srcIn,
+              shaderCallback: (bounds) => LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  Colors.white,
+                  Colors.white,
+                  Colors.white.withValues(alpha: 0.34),
+                  Colors.white.withValues(alpha: 0.34),
+                ],
+                stops: [0.0, s1, s2, 1.0],
+              ).createShader(bounds),
+              child: Text(
+                vl.sub,
+                textAlign: textAlign,
+                style: style.copyWith(color: Colors.white, shadows: softGlow),
+              ),
+            );
+          }).toList(),
+        );
+      },
     );
   }
 }

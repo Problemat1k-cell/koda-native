@@ -565,12 +565,14 @@ class KodaLyricWord {
 class KodaLyricLine {
   final Duration time;
   final Duration endTime;
+  final Duration? nextLineTime;
   final String text;
   final List<KodaLyricWord> words;
 
   const KodaLyricLine({
     required this.time,
     required this.endTime,
+    this.nextLineTime,
     required this.text,
     this.words = const [],
   });
@@ -1428,6 +1430,7 @@ class KodaSettings {
   // General, Audio & Wave
   final String waveSource; // KodaWaveSource.id
   final String restoreOnStart; // 'none' | 'track' | 'queue' | 'both'
+  final bool autoPlayOnStart;
   final bool continueQueue;
   final bool playlistInsertTop;
   final bool uncensoredMode;
@@ -1515,6 +1518,7 @@ class KodaSettings {
     this.customLookPresets = const [],
     this.waveSource = 'hybrid',
     this.restoreOnStart = 'both',
+    this.autoPlayOnStart = false,
     this.continueQueue = true,
     this.playlistInsertTop = true,
     this.uncensoredMode = true,
@@ -1527,8 +1531,8 @@ class KodaSettings {
     this.haptics = true,
     this.uiSounds = false,
     this.autoDownloadLikes = false,
-    this.autoDownloadOnPlay = false,
-    this.offlineLimitGb = 0,
+    this.autoDownloadOnPlay = true,
+    this.offlineLimitGb = 1.0,
     this.visibilityOnline = 'all',
     this.visibilityActivity = 'all',
     this.visibilityStats = 'friends',
@@ -1610,6 +1614,7 @@ class KodaSettings {
     List<KodaCustomLookPreset>? customLookPresets,
     String? waveSource,
     String? restoreOnStart,
+    bool? autoPlayOnStart,
     bool? continueQueue,
     bool? playlistInsertTop,
     bool? uncensoredMode,
@@ -1695,6 +1700,7 @@ class KodaSettings {
       customLookPresets: customLookPresets ?? this.customLookPresets,
       waveSource: waveSource ?? this.waveSource,
       restoreOnStart: restoreOnStart ?? this.restoreOnStart,
+      autoPlayOnStart: autoPlayOnStart ?? this.autoPlayOnStart,
       continueQueue: continueQueue ?? this.continueQueue,
       playlistInsertTop: playlistInsertTop ?? this.playlistInsertTop,
       uncensoredMode: uncensoredMode ?? this.uncensoredMode,
@@ -1800,6 +1806,7 @@ class KodaSettings {
             : const [],
         waveSource: (j['waveSource'] ?? 'hybrid').toString(),
         restoreOnStart: (j['restoreOnStart'] ?? 'both').toString(),
+        autoPlayOnStart: j['autoPlayOnStart'] == true,
         continueQueue: j['continueQueue'] != false,
         playlistInsertTop: j['playlistInsertTop'] != false,
         uncensoredMode: j['uncensoredMode'] != false,
@@ -1812,8 +1819,8 @@ class KodaSettings {
         haptics: j['haptics'] != false,
         uiSounds: j['uiSounds'] == true,
         autoDownloadLikes: j['autoDownloadLikes'] == true,
-        autoDownloadOnPlay: j['autoDownloadOnPlay'] == true,
-        offlineLimitGb: (j['offlineLimitGb'] is num) ? (j['offlineLimitGb'] as num).toDouble() : 0.0,
+        autoDownloadOnPlay: j['autoDownloadOnPlay'] != false,
+        offlineLimitGb: (j['offlineLimitGb'] is num) ? (j['offlineLimitGb'] as num).toDouble() : 1.0,
         visibilityOnline: (j['visibilityOnline'] ?? 'all').toString(),
         visibilityActivity: (j['visibilityActivity'] ?? (j['hideNowPlaying'] == true ? 'none' : 'all')).toString(),
         visibilityStats: (j['visibilityStats'] ?? 'friends').toString(),
@@ -1886,6 +1893,7 @@ class KodaSettings {
         'customLookPresets': customLookPresets.map((e) => e.toJson()).toList(),
         'waveSource': waveSource,
         'restoreOnStart': restoreOnStart,
+        'autoPlayOnStart': autoPlayOnStart,
         'continueQueue': continueQueue,
         'playlistInsertTop': playlistInsertTop,
         'uncensoredMode': uncensoredMode,

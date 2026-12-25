@@ -16,8 +16,8 @@ runner_ent_ref = runner_group.files.find { |f| f.path == 'Runner.entitlements' }
 
 runner_target.build_configurations.each do |cfg|
   cfg.build_settings['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
-  cfg.build_settings['MARKETING_VERSION'] = '5.7.0'
-  cfg.build_settings['CURRENT_PROJECT_VERSION'] = '570'
+  cfg.build_settings['MARKETING_VERSION'] = '5.8.0'
+  cfg.build_settings['CURRENT_PROJECT_VERSION'] = '580'
 end
 
 # 2. Reuse or create KodaWidgetExtension app_extension target
@@ -56,8 +56,8 @@ widget_target.build_configurations.each do |cfg|
   bs['SKIP_INSTALL'] = 'YES'
   bs['APPLICATION_EXTENSION_API_ONLY'] = 'YES'
   bs['GENERATE_INFOPLIST_FILE'] = 'NO'
-  bs['MARKETING_VERSION'] = '5.7.0'
-  bs['CURRENT_PROJECT_VERSION'] = '570'
+  bs['MARKETING_VERSION'] = '5.8.0'
+  bs['CURRENT_PROJECT_VERSION'] = '580'
   bs['CLANG_ENABLE_MODULES'] = 'YES'
   bs['SWIFT_EMIT_LOC_STRINGS'] = 'NO'
   bs['LD_RUNPATH_SEARCH_PATHS'] = [

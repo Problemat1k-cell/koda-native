@@ -34,11 +34,23 @@ class KodaAudioEngine extends BaseAudioHandler with SeekHandler {
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration?> get durationStream => _player.durationStream;
 
+  bool get isBufferingOrLoading =>
+      _player.processingState == ProcessingState.loading ||
+      _player.processingState == ProcessingState.buffering;
+
   KodaAudioEngine() {
     if (Platform.isAndroid) {
       _androidEq = AndroidEqualizer();
       _player = AudioPlayer(
         audioPipeline: AudioPipeline(androidAudioEffects: [_androidEq!]),
+        audioLoadConfiguration: const AudioLoadConfiguration(
+          androidLoadControl: AndroidLoadControl(
+            minBufferDuration: Duration(seconds: 15),
+            maxBufferDuration: Duration(seconds: 45),
+            bufferForPlaybackDuration: Duration(milliseconds: 900),
+            bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1800),
+          ),
+        ),
       );
       _player.androidAudioSessionIdStream.listen((sid) {
         if (sid != null && sid > 0 && sid != _androidSessionId) {
@@ -168,9 +180,9 @@ class KodaAudioEngine extends BaseAudioHandler with SeekHandler {
     updateNowPlayingMeta(track);
 
     if (localFilePath != null && File(localFilePath).existsSync()) {
-      await _player.setFilePath(localFilePath);
+      await _player.setFilePath(localFilePath).timeout(const Duration(seconds: 6));
     } else if (streamUrl != null && streamUrl.isNotEmpty) {
-      await _player.setUrl(streamUrl);
+      await _player.setUrl(streamUrl).timeout(const Duration(seconds: 9));
     } else {
       throw StateError('No playable source');
     }

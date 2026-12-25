@@ -164,33 +164,37 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       _wasBackgrounded = true;
       _inactiveSince ??= DateTime.now();
+      unawaited(widget.store.persistSnapshotNow());
       return;
     }
     if (state == AppLifecycleState.inactive) {
       _inactiveSince ??= DateTime.now();
+      unawaited(widget.store.persistSnapshotNow());
       return;
     }
     if (state == AppLifecycleState.resumed) {
       final awayMs = _inactiveSince != null ? DateTime.now().difference(_inactiveSince!).inMilliseconds : 0;
-      final cameFromOutside = _wasBackgrounded || awayMs >= 650;
+      final cameFromOutside = _wasBackgrounded || awayMs >= 350;
       _wasBackgrounded = false;
       _inactiveSince = null;
 
       final justHandledAction = DateTime.now().difference(_lastSystemActionAt).inMilliseconds < 900;
       final store = widget.store;
-      if (cameFromOutside &&
+      if (Platform.isIOS &&
+          cameFromOutside &&
           !justHandledAction &&
           store.settings.autoOpenPlayerOnResume &&
-          store.isPlaying &&
+          (store.isPlaying || store.loadingTrack) &&
           store.currentTrack != null &&
           !_playerRouteActive) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || _playerRouteActive) return;
-          final isRootCurrent = ModalRoute.of(context)?.isCurrent ?? false;
-          if (isRootCurrent && widget.store.currentTrack != null) {
+          if (widget.store.currentTrack != null) {
             _openFullPlayerFromSystem();
           }
         });
@@ -349,7 +353,8 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
   Widget _buildGlassOrb(KodaPalette p, {required Widget child, required VoidCallback onTap}) {
     final s = widget.store.settings;
     final glassAlpha = s.glassEnabled ? (s.glassTier == 'ultra' ? (s.glassOpacity * 0.84).clamp(0.45, 0.92) : 0.90) : 0.96;
-    final useLiveBlur = s.glassEnabled && (s.glassTier == 'ultra' || (Platform.isIOS && !_morphCtrl.isAnimating));
+    final useLiveBlur = s.glassEnabled &&
+        ((Platform.isIOS && !_morphCtrl.isAnimating) || (s.glassTier == 'ultra' && !Platform.isAndroid));
     final blurSigma = useLiveBlur ? s.effectiveGlassBlur.clamp(0.0, 14.0) : 0.0;
 
     Widget orb = Container(
@@ -394,7 +399,8 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
     final s = widget.store.settings;
     final avatarUrl = widget.store.profile?.avatarUrl ?? '';
     final glassAlpha = s.glassEnabled ? (s.glassTier == 'ultra' ? (s.glassOpacity * 0.86).clamp(0.45, 0.94) : 0.91) : 0.96;
-    final useLiveBlur = s.glassEnabled && (s.glassTier == 'ultra' || (Platform.isIOS && !_morphCtrl.isAnimating));
+    final useLiveBlur = s.glassEnabled &&
+        ((Platform.isIOS && !_morphCtrl.isAnimating) || (s.glassTier == 'ultra' && !Platform.isAndroid));
     final blurSigma = useLiveBlur ? s.effectiveGlassBlur.clamp(0.0, 14.0) : 0.0;
     final dockStyle = s.dockStyle;
     final showLabels = s.dockShowLabels;
@@ -901,6 +907,27 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
                           ),
                         ),
                       ),
+                    ),
+                  ),
+
+                // iPhone Dynamic Island tap-zone -> jumps directly into Full Player when music is active
+                if (Platform.isIOS &&
+                    topPad >= 50 &&
+                    store.settings.autoOpenPlayerOnResume &&
+                    store.currentTrack != null &&
+                    !_playerRouteActive)
+                  Positioned(
+                    top: 0,
+                    left: (mq.size.width - 176) / 2,
+                    width: 176,
+                    height: topPad + 4,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () {
+                        store.hapticLight();
+                        _openFullPlayerFromSystem();
+                      },
+                      child: const SizedBox.expand(),
                     ),
                   ),
 

@@ -14,9 +14,9 @@ import 'state/koda_store.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Larger image cache so artwork never stutters or re-decodes while fast-scrolling at 120Hz
-  PaintingBinding.instance.imageCache.maximumSize = 240;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  // Adaptive image cache: prevents GC pauses on 4-6GB Android devices while keeping 120Hz silky smooth on iOS/Desktop
+  PaintingBinding.instance.imageCache.maximumSize = Platform.isAndroid ? 140 : 240;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = Platform.isAndroid ? (72 << 20) : (128 << 20);
 
   if (Platform.isIOS || Platform.isAndroid) {
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);

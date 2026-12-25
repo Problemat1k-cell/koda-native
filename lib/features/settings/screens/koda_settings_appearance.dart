@@ -1,5 +1,6 @@
-import 'package:flutter/cupertino.dart';
+import 'dart:io';
 import 'dart:ui';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
@@ -1420,16 +1421,18 @@ class KodaSettingsPlayerScreen extends StatelessWidget {
                     onChanged: (v) => store.updateSettings(s.copyWith(showMiniCoverInPlayer: v)),
                   ),
                 ),
-                Divider(height: 1, indent: 16, color: p.border),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: KodaSettingsSwitchRow(
-                    title: 'Переход с Dynamic Island в плеер',
-                    subtitle: 'Сразу открывать экран трека при возврате в приложение во время игры',
-                    value: s.autoOpenPlayerOnResume,
-                    onChanged: (v) => store.updateSettings(s.copyWith(autoOpenPlayerOnResume: v)),
+                if (Platform.isIOS) ...[
+                  Divider(height: 1, indent: 16, color: p.border),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: KodaSettingsSwitchRow(
+                      title: 'Переход с Dynamic Island в плеер',
+                      subtitle: 'Сразу открывать экран трека при возврате с Dynamic Island или из фона',
+                      value: s.autoOpenPlayerOnResume,
+                      onChanged: (v) => store.updateSettings(s.copyWith(autoOpenPlayerOnResume: v)),
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

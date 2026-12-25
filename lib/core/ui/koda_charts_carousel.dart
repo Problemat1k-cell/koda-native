@@ -426,8 +426,10 @@ class _KodaChartsCarouselState extends State<KodaChartsCarousel> {
                                   Flexible(
                                     child: Text(pl.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 14.5)),
                                   ),
-                                  const SizedBox(width: 6),
-                                  KodaProviderIcon(pl.providerId, size: 14),
+                                  if (widget.store.settings.showProviderBadges) ...[
+                                    const SizedBox(width: 6),
+                                    KodaProviderIcon(pl.providerId, size: 14),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 2),

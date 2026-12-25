@@ -1,7 +1,7 @@
 name: koda_native
-description: KODA Music v5.6 — Independent Hi-Fi Audio Engine, Infinite Wave 4.0 & Modular Studio
+description: KODA Music v5.8 — Wave 4.1, Smart Stream Fallback, Dotify 120fps Lyrics & Auto-Cache
 publish_to: 'none'
-version: 5.7.0+570
+version: 5.8.0+580
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
