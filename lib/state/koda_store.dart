@@ -34,6 +34,7 @@ class KodaStore extends ChangeNotifier {
   static const _kLyricOffsets = 'koda_v5_lyric_offsets';
   static const _kCoverCache = 'koda_v5_cover_cache';
   static const _kArtistPics = 'koda_v5_artist_pics';
+  static const _kServedWaveKeys = 'koda_v5_served_wave_keys';
 
   final KodaApiClient api;
   final KodaAudioEngine audio;
@@ -85,6 +86,11 @@ class KodaStore extends ChangeNotifier {
   List<KodaTrack> _waveTracks = [];
   bool _loadingWave = false;
   bool _extendingWave = false;
+  Future<void>? _extendingWaveFuture;
+  bool _adaptingWave = false;
+  int _consecutiveFastSkips = 0;
+  final List<String> _servedWaveKeys = [];
+  final Set<String> _servedWaveTaKeys = {};
   String _chartRegion = 'RU';
   bool _loadingChart = false;
   final Map<String, List<KodaTrack>> _charts = {};
@@ -230,7 +236,7 @@ class KodaStore extends ChangeNotifier {
   bool get isPlaying => _isPlaying;
   bool get loadingTrack => _loadingTrack;
   bool get shuffle => _shuffle;
-  static const String appVersion = '5.8.0';
+  static const String appVersion = '5.8.1';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -591,6 +597,10 @@ class KodaStore extends ChangeNotifier {
         });
       }
       _searchHistory = prefs.getStringList(_kSearchHistory) ?? [];
+      final served = prefs.getStringList(_kServedWaveKeys) ?? [];
+      _servedWaveKeys
+        ..clear()
+        ..addAll(served.take(350));
 
       final covRaw = prefs.getString(_kCoverCache);
       if (covRaw != null && covRaw.isNotEmpty) {
@@ -671,6 +681,7 @@ class KodaStore extends ChangeNotifier {
       await prefs.setString(_kShadeWeights, jsonEncode(_shadeWeights.map((k, v) => MapEntry(k, v.id))));
       await prefs.setString(_kLyricOffsets, jsonEncode(_lyricOffsetsMs));
       await prefs.setStringList(_kSearchHistory, _searchHistory.take(15).toList());
+      await prefs.setStringList(_kServedWaveKeys, _servedWaveKeys.take(350).toList());
       if (_artistPics.isNotEmpty) await prefs.setString(_kArtistPics, jsonEncode(_artistPics));
       final covExp = KodaApiClient.exportCoverCache();
       if (covExp.isNotEmpty) {
@@ -711,8 +722,46 @@ class KodaStore extends ChangeNotifier {
 
   Set<String> get _dislikedTrackKeys => _dislikedTracks.map((t) => t.trackKey).toSet();
   Set<String> get _dislikedTitleArtistKeys => _dislikedTracks.map(_titleArtistKey).toSet();
+  Set<String> get _dislikedArtistLows => _dislikedArtists.map((a) => a.trim().toLowerCase()).where((s) => s.isNotEmpty).toSet();
+  Set<String> get _dislikedArtistNorms => _dislikedArtists.map(KodaTrack.normalizeSearchText).where((s) => s.isNotEmpty).toSet();
 
-  List<String> _collectSeedArtists() {
+  bool _isTrackAllowed(KodaTrack t) {
+    if (_dislikedTrackKeys.contains(t.trackKey)) return false;
+    final ta = _titleArtistKey(t);
+    if (ta.length > 4 && _dislikedTitleArtistKeys.contains(ta)) return false;
+    final artLow = t.primaryArtist.trim().toLowerCase();
+    if (artLow.isNotEmpty && _dislikedArtistLows.contains(artLow)) return false;
+    final artNorm = KodaTrack.normalizeSearchText(t.primaryArtist);
+    if (artNorm.isNotEmpty && _dislikedArtistNorms.contains(artNorm)) return false;
+    for (final a in t.artists) {
+      final an = KodaTrack.normalizeSearchText(a);
+      if (an.isNotEmpty && _dislikedArtistNorms.contains(an)) return false;
+    }
+    return true;
+  }
+
+  void _rememberServedWaveTracks(Iterable<KodaTrack> tracks) {
+    for (final t in tracks) {
+      final k = t.trackKey;
+      if (k.isNotEmpty) {
+        _servedWaveKeys.remove(k);
+        _servedWaveKeys.insert(0, k);
+      }
+      final ta = _titleArtistKey(t);
+      if (ta.length > 4) _servedWaveTaKeys.add(ta);
+    }
+    if (_servedWaveKeys.length > 350) {
+      _servedWaveKeys.removeRange(350, _servedWaveKeys.length);
+    }
+    if (_servedWaveTaKeys.length > 450) {
+      final keep = _servedWaveTaKeys.toList().sublist(_servedWaveTaKeys.length - 300);
+      _servedWaveTaKeys
+        ..clear()
+        ..addAll(keep);
+    }
+  }
+
+  List<String> _collectSeedArtists({bool rotateForFreshness = false, List<KodaTrack> extraTracks = const []}) {
     final mutedArtists = <String>{
       ..._dislikedArtists.map((a) => a.trim().toLowerCase()),
     };
@@ -738,8 +787,18 @@ class KodaStore extends ChangeNotifier {
       artistScores[low] = (artistScores[low] ?? 0.0) + w;
     }
 
+    for (final t in extraTracks.take(4)) {
+      addWeight(t.primaryArtist, 4.5);
+    }
     for (final t in _sessionCompleted.take(4)) {
       addWeight(t.primaryArtist, 4.0);
+    }
+    // Down-weight recently fast-skipped artists right now so wave immediately pivots away!
+    for (final sk in _sessionSkipped.take(6)) {
+      final low = sk.primaryArtist.trim().toLowerCase();
+      if (artistScores.containsKey(low)) {
+        artistScores[low] = (artistScores[low]! * 0.25);
+      }
     }
     for (final a in boostedArtists) {
       addWeight(a, 3.2);
@@ -769,8 +828,14 @@ class KodaStore extends ChangeNotifier {
     final pool = rankedLows.map((e) => displayByLow[e.key]!).toList();
 
     if (pool.length > 4) {
-      final head = pool.take(3).toList();
-      final tail = pool.skip(3).take(12).toList()..shuffle(Random());
+      if (rotateForFreshness) {
+        // Keep 1 top anchor + shuffle across top 24 artists so refresh & infinite refills NEVER repeat the same 30!
+        final anchor = pool.first;
+        final rest = pool.skip(1).take(24).toList()..shuffle(Random());
+        return [anchor, ...rest].take(8).toList();
+      }
+      final head = pool.take(2).toList();
+      final tail = pool.skip(2).take(16).toList()..shuffle(Random());
       return [...head, ...tail].take(8).toList();
     }
     return pool.take(8).toList();
@@ -795,7 +860,7 @@ class KodaStore extends ChangeNotifier {
     await refreshWave(startPlayback: relaunch);
   }
 
-  List<KodaTrack> _collectDiverseSeedTracks() {
+  List<KodaTrack> _collectDiverseSeedTracks({bool rotateForFreshness = false, List<KodaTrack> extraTracks = const []}) {
     final mutedArtists = <String>{
       ..._dislikedArtists.map((a) => a.trim().toLowerCase()),
     };
@@ -810,15 +875,18 @@ class KodaStore extends ChangeNotifier {
     final exclKeys = _dislikedTrackKeys;
     final exclTa = _dislikedTitleArtistKeys;
 
-    final recentLikes = _likes.take(24).toList();
-    final olderLikes = _likes.skip(24).take(40).toList()..shuffle(Random());
+    final recentLikes = _likes.take(30).toList();
+    final olderLikes = _likes.skip(30).take(60).toList()..shuffle(Random());
+    if (rotateForFreshness) recentLikes.shuffle(Random());
+    final skippedArtLows = _sessionSkipped.take(5).map((t) => t.primaryArtist.trim().toLowerCase()).toSet();
     final candidates = <KodaTrack>[
+      ...extraTracks,
       ..._sessionCompleted,
       ..._likes.where((t) => boostedArtists.contains(t.primaryArtist.toLowerCase())),
       ...recentLikes,
       ..._history.where((e) => !e.skipped && e.listenedSec >= 25).map((e) => e.track),
       ...olderLikes,
-    ];
+    ].where((t) => !skippedArtLows.contains(t.primaryArtist.trim().toLowerCase())).toList();
     final out = <KodaTrack>[];
     final seenArts = <String>{};
     for (final t in candidates) {
@@ -905,46 +973,82 @@ class KodaStore extends ChangeNotifier {
         extraSkipArtistCounts: _skipArtistCounts,
         nowMs: nowMs,
       );
-      final exclKeys = <String>{
+      final prevWaveKeys = _waveTracks.map((t) => t.trackKey).toSet();
+      final prevWaveTa = _waveTracks.map(_titleArtistKey).toSet();
+      final isExplicitRefresh = _waveTracks.isNotEmpty;
+      final strictExclKeys = <String>{
         ..._dislikedTrackKeys,
+        ...prevWaveKeys,
+        ..._servedWaveKeys.take(180),
         ...profile.cooldownKeys(nowMs, _waveConfig.antiRepeatHours).take(90),
+      };
+      final strictExclTa = <String>{
+        ..._dislikedTitleArtistKeys,
+        ...prevWaveTa,
+        ..._servedWaveTaKeys,
       };
 
       final harvested = await api.harvestWaveCandidates(
         config: _waveConfig,
-        seedArtists: _collectSeedArtists(),
-        seedTracks: _collectDiverseSeedTracks(),
+        seedArtists: _collectSeedArtists(rotateForFreshness: isExplicitRefresh),
+        seedTracks: _collectDiverseSeedTracks(rotateForFreshness: isExplicitRefresh),
         likedYmIds: _collectLikedYmIds(),
-        likedQueries: _likes.take(15).map((t) => '${t.primaryArtist} - ${KodaTrack.cleanTitle(t.title)}').toList(),
+        likedQueries: (_likes.toList()..shuffle(Random())).take(12).map((t) => '${t.primaryArtist} - ${KodaTrack.cleanTitle(t.title)}').toList(),
         sessionSeeds: _sessionCompleted.take(3).toList(),
-        comfortLikes: _likes,
+        comfortLikes: _likes.where(_isTrackAllowed).toList(),
         dislikedArtists: _dislikedArtists,
-        excludeKeys: exclKeys.toList(),
+        excludeKeys: strictExclKeys.take(140).toList(),
         langRatioRu: _computeRuRatio(),
       );
 
-      final ranked = KodaWaveEngineV3.rankAndSelect(
-        candidates: harvested.pool.toList(),
+      final cleanPool = harvested.pool.toList().where((c) => _isTrackAllowed(c.track)).toList();
+
+      // Pass 1: Strictly exclude all recently served wave tracks + previous wave so Refresh NEVER repeats!
+      var ranked = KodaWaveEngineV3.rankAndSelect(
+        candidates: cleanPool,
         profile: profile,
         config: _waveConfig,
         nowMs: nowMs,
         shadeWeights: _shadeWeights,
-        excludeTrackKeys: _dislikedTrackKeys,
-        excludeArtistIds: _dislikedArtists.map(KodaTrack.normalizeSearchText).toSet(),
-        excludeTitleArtistKeys: _dislikedTitleArtistKeys,
+        excludeTrackKeys: strictExclKeys,
+        excludeArtistIds: _dislikedArtistNorms,
+        excludeTitleArtistKeys: strictExclTa,
         tasteGenreTracks: _likes,
         langRatioRu: _computeRuRatio(),
         targetSize: 30,
       );
 
-      final finalList = ranked.isNotEmpty
-          ? ranked
-          : harvested.pool.toList().map((c) => c.track).take(24).toList();
+      // Pass 2 (only if pool was heavily exhausted): relax older served memory, STILL strictly banning prevWave + ALL dislikes!
+      if (ranked.length < 10) {
+        ranked = KodaWaveEngineV3.rankAndSelect(
+          candidates: cleanPool,
+          profile: profile,
+          config: _waveConfig,
+          nowMs: nowMs,
+          shadeWeights: _shadeWeights,
+          excludeTrackKeys: {..._dislikedTrackKeys, ...prevWaveKeys},
+          excludeArtistIds: _dislikedArtistNorms,
+          excludeTitleArtistKeys: {..._dislikedTitleArtistKeys, ...prevWaveTa},
+          tasteGenreTracks: _likes,
+          langRatioRu: _computeRuRatio(),
+          targetSize: 30,
+        );
+      }
+
+      // Final ironclad filter: NEVER allow any disliked track or artist to sneak into wave!
+      final finalList = (ranked.isNotEmpty
+              ? ranked
+              : cleanPool.map((c) => c.track).where((t) => !prevWaveKeys.contains(t.trackKey)).take(24).toList())
+          .where(_isTrackAllowed)
+          .toList();
 
       if (finalList.isNotEmpty) {
         _waveTracks = finalList;
+        _rememberServedWaveTracks(finalList);
         _isOfflineMode = false;
         _waveRefillAttempts = 0;
+        unawaited(_persistLocalState());
+        unawaited(_syncNativeWidget());
         if (startPlayback) {
           await playTracks(_waveTracks, 0, contextLabel: 'Моя волна · ${_waveConfig.scenario.label}');
         } else if (_queue.isEmpty) {
@@ -1000,16 +1104,27 @@ class KodaStore extends ChangeNotifier {
       targetSize: 26,
       isSeedTrackRadio: true,
     );
-    final list = [seed, ...(ranked.isNotEmpty ? ranked : candidates)];
+    final list = [seed, ...(ranked.isNotEmpty ? ranked : candidates.where(_isTrackAllowed).toList())];
     await playTracks(list, 0, contextLabel: 'Вкус · ${seed.title}');
   }
 
-  /// Truly Infinite Wave Tail Refill: triggers seamlessly at <=5 tracks remaining and adapts to live session!
-  Future<void> _ensureInfiniteWaveTail() async {
-    if (_extendingWave || !_settings.continueQueue) return;
-    if (_queue.length - _queueIndex > 5) return;
+  bool get _isWaveContext => _playContext.startsWith('Моя волна') || _playContext.startsWith('Вкус ·');
+
+  /// Truly Infinite Wave 5.0 Tail Refill:
+  /// - Triggers proactively at <= 8 tracks remaining (or forced when hitting tail).
+  /// - Awaits in-flight Future if user reaches the last track while refilling (NEVER stalls or loops to 0!).
+  /// - Multi-hop seed rotation (session completed + recent queue tail + shuffled likes) discovers fresh music endlessly!
+  Future<void> _ensureInfiniteWaveTail({bool force = false}) async {
+    if (!_settings.continueQueue && !_isWaveContext) return;
+    if (!force && _queue.length - _queueIndex > 8) return;
+    if (_extendingWave && _extendingWaveFuture != null) {
+      await _extendingWaveFuture;
+      return;
+    }
     _extendingWave = true;
     notifyListeners();
+    final completer = Completer<void>();
+    _extendingWaveFuture = completer.future;
     try {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       final profile = WaveTasteProfile.build(
@@ -1024,57 +1139,162 @@ class KodaStore extends ChangeNotifier {
         nowMs: nowMs,
       );
       final existingKeys = _queue.map((t) => t.trackKey).toSet();
+      final existingTa = _queue.map(_titleArtistKey).toSet();
+
+      // Multi-hop chaining: blend live session winners + recent tail artists so wave evolves endlessly!
+      final tailHopSeeds = <KodaTrack>[
+        ..._sessionCompleted.take(3),
+        if (currentTrack != null && !_sessionSkipped.any((s) => s.trackKey == currentTrack!.trackKey)) currentTrack!,
+        ..._queue.reversed.take(6).where((t) => _isTrackAllowed(t) && !_sessionSkipped.any((s) => s.trackKey == t.trackKey)),
+      ];
+
+      final strictExclKeys = <String>{
+        ..._dislikedTrackKeys,
+        ...existingKeys,
+        ..._servedWaveKeys.take(220),
+      };
+      final strictExclTa = <String>{
+        ..._dislikedTitleArtistKeys,
+        ...existingTa,
+        ..._servedWaveTaKeys,
+      };
+
       final harvested = await api.harvestWaveCandidates(
         config: _waveConfig,
-        seedArtists: _collectSeedArtists(),
-        seedTracks: _collectDiverseSeedTracks(),
+        seedArtists: _collectSeedArtists(rotateForFreshness: true, extraTracks: tailHopSeeds),
+        seedTracks: _collectDiverseSeedTracks(rotateForFreshness: true, extraTracks: tailHopSeeds),
         likedYmIds: _collectLikedYmIds(),
-        likedQueries: _likes.take(10).map((t) => '${t.primaryArtist} - ${KodaTrack.cleanTitle(t.title)}').toList(),
-        sessionSeeds: [
-          if (currentTrack != null) currentTrack!,
-          ..._sessionCompleted.take(2),
-        ],
-        comfortLikes: _likes,
+        likedQueries: (_likes.toList()..shuffle(Random())).take(10).map((t) => '${t.primaryArtist} - ${KodaTrack.cleanTitle(t.title)}').toList(),
+        sessionSeeds: tailHopSeeds.take(4).toList(),
+        comfortLikes: _likes.where(_isTrackAllowed).toList(),
         dislikedArtists: _dislikedArtists,
-        excludeKeys: {..._dislikedTrackKeys, ...existingKeys}.toList(),
+        excludeKeys: strictExclKeys.take(140).toList(),
         langRatioRu: _computeRuRatio(),
       );
 
-      final fresh = KodaWaveEngineV3.rankAndSelect(
-        candidates: harvested.pool.toList(),
+      final cleanPool = harvested.pool.toList().where((c) => _isTrackAllowed(c.track)).toList();
+
+      var fresh = KodaWaveEngineV3.rankAndSelect(
+        candidates: cleanPool,
         profile: profile,
         config: _waveConfig,
         nowMs: nowMs,
         shadeWeights: _shadeWeights,
-        excludeTrackKeys: {..._dislikedTrackKeys, ...existingKeys},
-        excludeArtistIds: _dislikedArtists.map(KodaTrack.normalizeSearchText).toSet(),
-        excludeTitleArtistKeys: _dislikedTitleArtistKeys,
+        excludeTrackKeys: strictExclKeys,
+        excludeArtistIds: _dislikedArtistNorms,
+        excludeTitleArtistKeys: strictExclTa,
         tasteGenreTracks: _likes,
         langRatioRu: _computeRuRatio(),
-        targetSize: 16,
+        targetSize: 22,
       );
 
-      if (fresh.isNotEmpty) {
-        _queue.addAll(fresh);
-        _lastRefillDelta = fresh.length;
+      // If strict served-memory filter ran dry after many dozens of tracks, relax older served keys (NEVER dislikes or current queue!)
+      if (fresh.length < 6) {
+        fresh = KodaWaveEngineV3.rankAndSelect(
+          candidates: cleanPool,
+          profile: profile,
+          config: _waveConfig,
+          nowMs: nowMs,
+          shadeWeights: _shadeWeights,
+          excludeTrackKeys: {..._dislikedTrackKeys, ...existingKeys},
+          excludeArtistIds: _dislikedArtistNorms,
+          excludeTitleArtistKeys: {..._dislikedTitleArtistKeys, ...existingTa},
+          tasteGenreTracks: _likes,
+          langRatioRu: _computeRuRatio(),
+          targetSize: 22,
+        );
+      }
+
+      // Emergency discovery net via related SoundCloud/Deezer on a random tail artist so infinite wave NEVER stalls!
+      if (fresh.isEmpty && tailHopSeeds.isNotEmpty) {
+        final seed = tailHopSeeds[Random().nextInt(tailHopSeeds.length)];
+        final extra = await api.fetchSeedTrackCandidates(seed);
+        fresh = extra
+            .where((t) => _isTrackAllowed(t) && !existingKeys.contains(t.trackKey) && !existingTa.contains(_titleArtistKey(t)))
+            .take(16)
+            .toList();
+      }
+
+      final cleanFresh = fresh.where(_isTrackAllowed).toList();
+      if (cleanFresh.isNotEmpty) {
+        _queue.addAll(cleanFresh);
+        if (_isWaveContext) {
+          _waveTracks = [..._waveTracks, ...cleanFresh];
+          if (_waveTracks.length > 80) {
+            _waveTracks = _waveTracks.sublist(_waveTracks.length - 60);
+          }
+        }
+        _rememberServedWaveTracks(cleanFresh);
+        _lastRefillDelta = cleanFresh.length;
         _waveRefillAttempts = 0;
-        // Trim ancient already-played queue head if queue grows huge (>140 tracks)
-        if (_queue.length > 140 && _queueIndex > 60) {
-          final trim = _queueIndex - 30;
+        if (_queue.length > 160 && _queueIndex > 70) {
+          final trim = _queueIndex - 35;
           _queue = _queue.sublist(trim);
           _queueIndex -= trim;
         }
         unawaited(_persistQueueSnapshot());
-      } else if (_waveRefillAttempts < 2 && _likes.isNotEmpty) {
-        // Fallback safety net so infinite playback NEVER hits a dead end
+        unawaited(_persistLocalState());
+      } else if (_waveRefillAttempts < 3 && _likes.isNotEmpty) {
         _waveRefillAttempts++;
-        final backup = _likes.where((t) => !existingKeys.contains(t.trackKey)).take(10).toList();
-        if (backup.isNotEmpty) _queue.addAll(backup);
+        final backup = (_likes.where((t) => _isTrackAllowed(t) && !existingKeys.contains(t.trackKey)).toList()..shuffle(Random()))
+            .take(10)
+            .toList();
+        if (backup.isNotEmpty) {
+          _queue.addAll(backup);
+          unawaited(_persistQueueSnapshot());
+        }
       }
     } catch (_) {
     } finally {
       _extendingWave = false;
+      _extendingWaveFuture = null;
+      if (!completer.isCompleted) completer.complete();
       notifyListeners();
+    }
+  }
+
+  /// Real-time Wave 5.0 Adaptation:
+  /// - On Like / Complete: weaves 3–4 closely related tracks into the upcoming tail right after the next prefetched track.
+  /// - On 2+ consecutive fast skips: immediately pivots the remaining tail away from the skipped artists/vibe!
+  Future<void> _adaptActiveWaveTail({KodaTrack? boostSeed, bool pivotAway = false}) async {
+    if (_adaptingWave || !_isWaveContext || _queue.isEmpty) return;
+    _adaptingWave = true;
+    try {
+      final keepUntil = (_queueIndex + 2).clamp(0, _queue.length);
+      final head = _queue.sublist(0, keepUntil);
+      final existingKeys = _queue.map((t) => t.trackKey).toSet();
+      final existingTa = _queue.map(_titleArtistKey).toSet();
+
+      if (boostSeed != null) {
+        final rel = await api.fetchSeedTrackCandidates(boostSeed);
+        final picked = <KodaTrack>[];
+        final seenArts = <String>{};
+        for (final t in rel) {
+          if (!_isTrackAllowed(t)) continue;
+          if (existingKeys.contains(t.trackKey) || existingTa.contains(_titleArtistKey(t))) continue;
+          if (_servedWaveKeys.take(120).contains(t.trackKey)) continue;
+          final aNorm = KodaTrack.normalizeSearchText(t.primaryArtist);
+          if (!seenArts.add(aNorm)) continue;
+          picked.add(t.copyWith(waveReason: KodaWaveReason.sessionMatch));
+          if (picked.length >= 4) break;
+        }
+        if (picked.isNotEmpty && _queueIndex + 2 <= _queue.length) {
+          final currentTail = _queue.sublist((_queueIndex + 2).clamp(0, _queue.length));
+          _queue = [..._queue.sublist(0, (_queueIndex + 2).clamp(0, _queue.length)), ...picked, ...currentTail];
+          _rememberServedWaveTracks(picked);
+          unawaited(_persistQueueSnapshot());
+          notifyListeners();
+        }
+      } else if (pivotAway) {
+        final skippedArts = _sessionSkipped.take(5).map((t) => KodaTrack.normalizeSearchText(t.primaryArtist)).toSet();
+        final currentTail = _queue.sublist(keepUntil).where((t) => !skippedArts.contains(KodaTrack.normalizeSearchText(t.primaryArtist))).toList();
+        _queue = [...head, ...currentTail];
+        notifyListeners();
+        await _ensureInfiniteWaveTail(force: true);
+      }
+    } catch (_) {
+    } finally {
+      _adaptingWave = false;
     }
   }
 
@@ -1367,6 +1587,7 @@ class KodaStore extends ChangeNotifier {
       if (idx == _queueIndex) {
         audio.updateNowPlayingMeta(updated);
         _updateDynamicTint(updated);
+        unawaited(_syncNativeWidget());
       }
       notifyListeners();
     }
@@ -1407,20 +1628,40 @@ class KodaStore extends ChangeNotifier {
     final wasEarlySkip = skipped && !isGenuineListen;
     final wasCompleted = isGenuineListen && (totalSec <= 0 ? playedSec >= 45 : playedSec >= (totalSec * 0.70));
 
-    // Feed live session signals & skip penalties to Wave 4.0 WITHOUT polluting Statistics!
+    // Feed live session signals & skip penalties to Wave 5.0 WITHOUT polluting Statistics!
     if (wasCompleted) {
+      _consecutiveFastSkips = 0;
       _sessionCompleted.removeWhere((t) => t.trackKey == cur.trackKey);
       _sessionCompleted.insert(0, cur);
       if (_sessionCompleted.length > 8) _sessionCompleted.removeLast();
+      if (_isWaveContext) {
+        unawaited(_adaptActiveWaveTail(boostSeed: cur));
+      }
     } else if (wasEarlySkip) {
       _sessionSkipped.removeWhere((t) => t.trackKey == cur.trackKey);
       _sessionSkipped.insert(0, cur);
-      if (_sessionSkipped.length > 10) _sessionSkipped.removeLast();
+      if (_sessionSkipped.length > 12) _sessionSkipped.removeLast();
       _skipTrackCounts[cur.trackKey] = (_skipTrackCounts[cur.trackKey] ?? 0) + 1;
       final aid = KodaTrack.normalizeSearchText(cur.primaryArtist);
-      if (aid.isNotEmpty) _skipArtistCounts[aid] = (_skipArtistCounts[aid] ?? 0) + 1;
-      // Do NOT add early skips (< 25s) to _history / Statistics!
+      if (aid.isNotEmpty) {
+        _skipArtistCounts[aid] = (_skipArtistCounts[aid] ?? 0) + 1;
+        // Immediately scrub same-artist tracks from upcoming wave tail when user skips fast!
+        if (_isWaveContext && _queueIndex + 1 < _queue.length) {
+          final head = _queue.sublist(0, _queueIndex + 1);
+          final tail = _queue.sublist(_queueIndex + 1).where((t) => KodaTrack.normalizeSearchText(t.primaryArtist) != aid).toList();
+          _queue = [...head, ...tail];
+        }
+      }
+      if (playedSec < 15) {
+        _consecutiveFastSkips++;
+        if (_consecutiveFastSkips >= 2 && _isWaveContext) {
+          _consecutiveFastSkips = 0;
+          unawaited(_adaptActiveWaveTail(pivotAway: true));
+        }
+      }
       return;
+    } else {
+      _consecutiveFastSkips = 0;
     }
 
     if (!isGenuineListen) return;
@@ -1431,7 +1672,7 @@ class KodaStore extends ChangeNotifier {
       KodaHistoryEntry(
         track: cur,
         playedAtMs: DateTime.now().millisecondsSinceEpoch,
-        listenedSec: playedSec.clamp(minListenSec, totalSec > 0 ? totalSec : 1200),
+        listenedSec: playedSec.clamp(minListenSec, totalSec > 0 ? max(minListenSec, totalSec) : 1200),
         completed: wasCompleted,
         skipped: false,
       ),
@@ -1475,21 +1716,27 @@ class KodaStore extends ChangeNotifier {
       hapticLight();
       _recordCurrentOutcome(skipped: true);
     }
-    if (_shuffle && _queue.length > 2) {
+    if (_shuffle && _queue.length > 2 && !_isWaveContext) {
       int nextIdx = Random().nextInt(_queue.length);
       if (nextIdx == _queueIndex) nextIdx = (_queueIndex + 1) % _queue.length;
       _queueIndex = nextIdx;
     } else if (_queueIndex + 1 < _queue.length) {
       _queueIndex++;
-    } else if (_repeatMode == KodaRepeatMode.all) {
-      _queueIndex = 0;
-    } else if (_settings.continueQueue) {
-      await _ensureInfiniteWaveTail();
+      if (_isWaveContext && _queue.length - _queueIndex <= 8) {
+        unawaited(_ensureInfiniteWaveTail());
+      }
+    } else if (_isWaveContext || _settings.continueQueue) {
+      // Infinite Wave ALWAYS extends forward — NEVER wraps back to track #1!
+      await _ensureInfiniteWaveTail(force: true);
       if (_queueIndex + 1 < _queue.length) {
         _queueIndex++;
+      } else if (!_isWaveContext && _repeatMode == KodaRepeatMode.all) {
+        _queueIndex = 0;
       } else {
         return;
       }
+    } else if (_repeatMode == KodaRepeatMode.all) {
+      _queueIndex = 0;
     } else {
       return;
     }
@@ -1605,6 +1852,9 @@ class KodaStore extends ChangeNotifier {
     if (isCur) {
       await nextTrack(userInitiated: true);
     }
+    if (_isWaveContext) {
+      unawaited(_ensureInfiniteWaveTail(force: _queue.length - _queueIndex <= 10));
+    }
   }
 
   // ==================== AUDIO FX & OFFICIAL COMBO PRESETS ====================
@@ -1682,6 +1932,12 @@ class KodaStore extends ChangeNotifier {
       _likes.insert(0, track);
       if (_settings.autoDownloadLikes && !isOfflineSaved(track)) {
         unawaited(toggleOfflineDownload(track, silent: true));
+      }
+      _sessionCompleted.removeWhere((t) => t.trackKey == track.trackKey);
+      _sessionCompleted.insert(0, track);
+      if (_sessionCompleted.length > 8) _sessionCompleted.removeLast();
+      if (_isWaveContext) {
+        unawaited(_adaptActiveWaveTail(boostSeed: track));
       }
     }
     if (currentTrack?.trackKey == track.trackKey) {
@@ -1894,6 +2150,7 @@ class KodaStore extends ChangeNotifier {
     }
     notifyListeners();
     await _persistLocalState();
+    unawaited(_syncNativeWidget());
   }
 
   // ==================== CHARTS, SCENE, SEARCH HISTORY & SLEEP TIMER ====================
@@ -2173,14 +2430,27 @@ class KodaStore extends ChangeNotifier {
       ..._likes,
       ..._waveTracks,
     ];
+    // Prefer tracks with real cover URLs so iOS/Android 4-cover Recent widget never shows blank tiles
     for (final t in pool) {
       if (recentPayload.length >= 4) break;
+      if (!t.cover.startsWith('http')) continue;
       if (!seenRecent.add(t.trackKey)) continue;
       recentPayload.add({
         'title': t.title,
         'artist': t.artistsDisplay,
         'cover': t.cover,
       });
+    }
+    if (recentPayload.length < 4) {
+      for (final t in pool) {
+        if (recentPayload.length >= 4) break;
+        if (!seenRecent.add(t.trackKey)) continue;
+        recentPayload.add({
+          'title': t.title,
+          'artist': t.artistsDisplay,
+          'cover': t.cover,
+        });
+      }
     }
 
     try {
@@ -2317,6 +2587,20 @@ class KodaStore extends ChangeNotifier {
     _profile = null;
     _isAdmin = false;
     _friends = [];
+    _likes = [];
+    _playlists = [];
+    _favoriteArtists = [];
+    _history = [];
+    _dislikedTracks = [];
+    _dislikedArtists = [];
+    _shadeWeights.clear();
+    _sessionCompleted.clear();
+    _sessionSkipped.clear();
+    _skipTrackCounts.clear();
+    _skipArtistCounts.clear();
+    _servedWaveKeys.clear();
+    _servedWaveTaKeys.clear();
+    _waveTracks = [];
     await _persistLocalState();
     notifyListeners();
     showToast('Вы вышли из аккаунта');

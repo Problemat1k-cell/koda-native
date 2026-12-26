@@ -566,6 +566,7 @@ class KodaLyricLine {
   final Duration time;
   final Duration endTime;
   final Duration? nextLineTime;
+  final bool hasWordTimings;
   final String text;
   final List<KodaLyricWord> words;
 
@@ -573,6 +574,7 @@ class KodaLyricLine {
     required this.time,
     required this.endTime,
     this.nextLineTime,
+    this.hasWordTimings = false,
     required this.text,
     this.words = const [],
   });
@@ -1494,11 +1496,11 @@ class KodaSettings {
     this.miniCoverShape = 'rounded',
     this.miniProgressStyle = 'fill',
     this.miniCornerStyle = 'pill',
-    this.lyricFontScale = 1.0,
-    this.lyricWeight = 'semibold',
+    this.lyricFontScale = 1.08,
+    this.lyricWeight = 'bold',
     this.lyricAlign = 'left',
-    this.lyricInactiveBlur = 0.30,
-    this.lyricLineHeight = 1.34,
+    this.lyricInactiveBlur = 0.0,
+    this.lyricLineHeight = 1.28,
     this.lyricStyle = 'smooth',
     this.lyricAutoHide = true,
     this.doubleTapCover = 'focus',
@@ -1774,11 +1776,11 @@ class KodaSettings {
         miniCoverShape: (j['miniCoverShape'] ?? 'rounded').toString(),
         miniProgressStyle: (j['miniProgressStyle'] ?? 'fill').toString(),
         miniCornerStyle: (j['miniCornerStyle'] ?? 'pill').toString(),
-        lyricFontScale: (j['lyricFontScale'] is num) ? (j['lyricFontScale'] as num).toDouble().clamp(0.78, 1.38) : 1.0,
-        lyricWeight: (j['lyricWeight'] ?? 'semibold').toString(),
+        lyricFontScale: (j['lyricFontScale'] is num) ? (j['lyricFontScale'] as num).toDouble().clamp(0.78, 1.38) : 1.08,
+        lyricWeight: (j['lyricWeight'] ?? 'bold').toString(),
         lyricAlign: (j['lyricAlign'] ?? 'left').toString(),
-        lyricInactiveBlur: (j['lyricInactiveBlur'] is num) ? (j['lyricInactiveBlur'] as num).toDouble().clamp(0.0, 1.0) : 0.30,
-        lyricLineHeight: (j['lyricLineHeight'] is num) ? (j['lyricLineHeight'] as num).toDouble().clamp(1.15, 1.65) : 1.34,
+        lyricInactiveBlur: (j['lyricInactiveBlur'] is num) ? (j['lyricInactiveBlur'] as num).toDouble().clamp(0.0, 1.0) : 0.0,
+        lyricLineHeight: (j['lyricLineHeight'] is num) ? (j['lyricLineHeight'] as num).toDouble().clamp(1.15, 1.65) : 1.28,
         lyricStyle: (j['lyricStyle'] ?? 'smooth').toString(),
         lyricAutoHide: j['lyricAutoHide'] != false,
         doubleTapCover: (j['doubleTapCover'] ?? 'focus').toString(),

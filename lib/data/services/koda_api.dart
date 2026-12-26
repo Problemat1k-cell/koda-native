@@ -315,15 +315,23 @@ class KodaApiClient {
 
     await Future.wait(futures);
 
-    // 6. COMFORT / FAVORITES BUCKET
+    // 6. COMFORT / FAVORITES BUCKET (strictly excluding disliked artists & excluded keys!)
     if (comfortLikes.isNotEmpty) {
-      pool.extend(comfortLikes.take(40), WaveCandidateOrigin.favorites, maxPerOrigin: 40);
+      final badArts = dislikedArtists.map((a) => KodaTrack.normalizeSearchText(a)).where((s) => s.isNotEmpty).toSet();
+      final badKeys = excludeKeys.toSet();
+      final cleanLikes = comfortLikes.where((t) {
+        if (badKeys.contains(t.trackKey)) return false;
+        if (badArts.contains(KodaTrack.normalizeSearchText(t.primaryArtist))) return false;
+        return true;
+      }).take(40);
+      pool.extend(cleanLikes, WaveCandidateOrigin.favorites, maxPerOrigin: 40);
     }
 
     // 7. SAFETY BACKFILL ONLY IF POOL IS STILL SPARSE
-    if (pool.length < 18) {
-      final fb = await fetchCollectionTracks(effectiveSeeds.take(5).toList());
-      pool.extend(fb, WaveCandidateOrigin.backfill, maxPerOrigin: 30);
+    if (pool.length < 22) {
+      final fbSeeds = List<String>.of(effectiveSeeds)..shuffle();
+      final fb = await fetchCollectionTracks(fbSeeds.take(6).toList());
+      pool.extend(fb, WaveCandidateOrigin.backfill, maxPerOrigin: 36);
     }
 
     return (pool: pool, networkError: ymNetErr && pool.length == 0);
@@ -987,13 +995,15 @@ class KodaApiClient {
         if (cleanText.isEmpty) continue;
 
         final rawGapMs = nextTime != null ? (nextTime.inMilliseconds - start.inMilliseconds) : 4200;
-        final naturalVocalMs = (cleanText.length * 88 + 950).clamp(1150, 6800);
+        final naturalVocalMs = (cleanText.length * 95 + 1100).clamp(1200, 7200);
+        // Keep exact LRC line-to-line sweep for normal gaps (<=7.5s, like Dotify!), only cap very long instrumental breaks!
         final effectiveSpanMs = rawGapMs > 0
-            ? (rawGapMs > naturalVocalMs + 1800 ? naturalVocalMs : rawGapMs.clamp(450, 8200))
+            ? (rawGapMs > 7500 && rawGapMs > naturalVocalMs + 2400 ? naturalVocalMs : rawGapMs.clamp(450, 9500))
             : naturalVocalMs;
         final vocalEnd = start + Duration(milliseconds: effectiveSpanMs);
 
         final words = <KodaLyricWord>[];
+        bool hasRealWordTimings = false;
         if (wordTagRe.hasMatch(rawBody)) {
           final matches = wordTagRe.allMatches(rawBody).toList();
           for (int wi = 0; wi < matches.length; wi++) {
@@ -1015,25 +1025,13 @@ class KodaApiClient {
             if (wEnd <= wStart) wEnd = wStart + const Duration(milliseconds: 220);
             words.add(KodaLyricWord(start: wStart, end: wEnd, text: tok));
           }
-        }
-        if (words.isEmpty) {
-          final tokens = cleanText.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-          final totalChars = tokens.fold<int>(0, (a, w) => a + w.length).clamp(1, 500);
-          int cursorMs = start.inMilliseconds;
-          for (final tok in tokens) {
-            final wDur = ((tok.length / totalChars) * effectiveSpanMs).round().clamp(85, effectiveSpanMs);
-            words.add(KodaLyricWord(
-              start: Duration(milliseconds: cursorMs),
-              end: Duration(milliseconds: cursorMs + wDur),
-              text: tok,
-            ));
-            cursorMs += wDur;
-          }
+          hasRealWordTimings = words.length >= 2;
         }
         lines.add(KodaLyricLine(
           time: start,
           endTime: vocalEnd,
           nextLineTime: nextTime,
+          hasWordTimings: hasRealWordTimings,
           text: cleanText,
           words: words,
         ));

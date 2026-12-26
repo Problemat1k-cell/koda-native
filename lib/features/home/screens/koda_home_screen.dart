@@ -1315,10 +1315,10 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                 title: ed.title,
                 subtitle: ed.subtitle,
                 cover: ed.cover,
-                initialTracks: ed.tracks,
+                initialTracks: (ed.id == 'pers_on_repeat' || ed.tracks.length >= 6) ? ed.tracks : const [],
                 store: store,
                 onOpenArtist: onOpenArtist,
-                loader: ed.tracks.length >= 6
+                loader: (ed.id == 'pers_on_repeat' || ed.tracks.length >= 6)
                     ? null
                     : () async {
                         if (ed.providerId == 'soundcloud') {

@@ -770,6 +770,9 @@ private extension AVQueuePlayer {
 final class KodaSystemPlugin {
   private static var channel: FlutterMethodChannel?
   static var pendingAction: String?
+  private static var lifecycleWired: Bool = false
+  private static var wasInBackground: Bool = false
+  private static var resignedAt: Date?
 
   static func register(with registry: FlutterPluginRegistry) {
     guard let registrar = registry.registrar(forPlugin: "KodaSystemPlugin") else { return }
@@ -803,38 +806,111 @@ final class KodaSystemPlugin {
       }
     }
     channel = ch
+    wireDynamicIslandLifecycleObservers()
   }
 
-  static func dispatch(action: String) {
-    pendingAction = action
-    DispatchQueue.main.async {
-      channel?.invokeMethod("onSystemAction", arguments: action)
+  /// Native UIKit observers so returning from Dynamic Island (Home Screen, Lock Screen,
+  /// another app, OR expanded Dynamic Island overlay) ALWAYS fires reliably on iOS 15–26!
+  private static func wireDynamicIslandLifecycleObservers() {
+    guard !lifecycleWired else { return }
+    lifecycleWired = true
+    let nc = NotificationCenter.default
+    nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+      wasInBackground = true
+      resignedAt = Date()
+    }
+    nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+      if resignedAt == nil { resignedAt = Date() }
+    }
+    nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+      let fromBg = wasInBackground
+      let elapsed = resignedAt.map { Date().timeIntervalSince($0) } ?? 0.0
+      wasInBackground = false
+      resignedAt = nil
+      if fromBg || elapsed >= 0.12 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+          channel?.invokeMethod("onSystemAction", arguments: "resume_from_island")
+        }
+      }
     }
   }
 
-  private static let appGroupId = "group.com.koda.player"
+  static func dispatch(action: String) {
+    if channel != nil {
+      DispatchQueue.main.async {
+        channel?.invokeMethod("onSystemAction", arguments: action)
+      }
+    } else {
+      pendingAction = action
+    }
+  }
+
+  /// Dynamically discovers the active App Group container so widgets work BOTH in App Store/Xcode
+  /// AND when sideloaded via ESign / AltStore (which may rewrite the bundle ID & group prefix)!
+  private static func resolveActiveAppGroup() -> String {
+    let fm = FileManager.default
+    let bundleId = Bundle.main.bundleIdentifier ?? "com.koda.player"
+    var candidates: [String] = [
+      "group.com.koda.player",
+      "group.\(bundleId)"
+    ]
+    // Also inspect embedded.mobileprovision for any signed application-groups entry
+    if let provUrl = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+       let rawData = try? Data(contentsOf: provUrl),
+       let text = String(data: rawData, encoding: .isoLatin1),
+       let startRange = text.range(of: "com.apple.security.application-groups"),
+       let arrStart = text.range(of: "<array>", range: startRange.upperBound..<text.endIndex),
+       let arrEnd = text.range(of: "</array>", range: arrStart.upperBound..<text.endIndex) {
+      let block = String(text[arrStart.upperBound..<arrEnd.lowerBound])
+      let parts = block.components(separatedBy: "<string>")
+      for p in parts.dropFirst() {
+        if let endTag = p.range(of: "</string>") {
+          let gid = String(p[..<endTag.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+          if gid.hasPrefix("group."), !gid.contains("*"), !candidates.contains(gid) {
+            candidates.insert(gid, at: 0)
+          }
+        }
+      }
+    }
+    for gid in candidates {
+      if fm.containerURL(forSecurityApplicationGroupIdentifier: gid) != nil {
+        return gid
+      }
+    }
+    return "group.com.koda.player"
+  }
+
   private static var lastCoverUrl: String = ""
   private static var lastRecentUrls: [String] = ["", "", "", ""]
 
-  private static func downloadAndCacheCover(urlStr: String, fileName: String) {
+  private static func downloadAndCacheCover(
+    urlStr: String,
+    fileName: String,
+    udKey: String,
+    onSuccess: @escaping () -> Void
+  ) {
     guard urlStr.hasPrefix("http"), let url = URL(string: urlStr) else { return }
-    var req = URLRequest(url: url, timeoutInterval: 7.0)
+    var req = URLRequest(url: url, timeoutInterval: 9.0)
     req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
     req.setValue("image/*", forHTTPHeaderField: "Accept")
     URLSession.shared.dataTask(with: req) { data, _, _ in
       guard let data = data, let img = UIImage(data: data) else { return }
-      let side: CGFloat = 240
+      let side: CGFloat = 200
       let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
       let resized = renderer.image { _ in
         img.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
       }
-      guard let jpg = resized.jpegData(compressionQuality: 0.82),
-            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
-        return
+      guard let jpg = resized.jpegData(compressionQuality: 0.78) else { return }
+      let gid = resolveActiveAppGroup()
+      if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: gid) {
+        let dst = container.appendingPathComponent(fileName)
+        try? jpg.write(to: dst, options: .atomic)
       }
-      let dst = container.appendingPathComponent(fileName)
-      try? jpg.write(to: dst, options: .atomic)
+      let ud = UserDefaults(suiteName: gid) ?? UserDefaults.standard
+      ud.set(jpg, forKey: udKey)
+      ud.synchronize()
       DispatchQueue.main.async {
+        onSuccess()
         WidgetCenter.shared.reloadAllTimelines()
       }
     }.resume()
@@ -848,7 +924,8 @@ final class KodaSystemPlugin {
     progress: Double,
     recent: [[String: Any]]
   ) {
-    let ud = UserDefaults(suiteName: appGroupId) ?? UserDefaults.standard
+    let gid = resolveActiveAppGroup()
+    let ud = UserDefaults(suiteName: gid) ?? UserDefaults.standard
     ud.set(title, forKey: "koda_np_title")
     ud.set(artist, forKey: "koda_np_artist")
     ud.set(cover, forKey: "koda_np_cover")
@@ -862,8 +939,9 @@ final class KodaSystemPlugin {
       let rc = (item["cover"] as? String) ?? ""
       recentTitles.append(rt)
       if rc.hasPrefix("http"), rc != lastRecentUrls[i] {
-        lastRecentUrls[i] = rc
-        downloadAndCacheCover(urlStr: rc, fileName: "koda_recent_\(i).jpg")
+        downloadAndCacheCover(urlStr: rc, fileName: "koda_recent_\(i).jpg", udKey: "koda_recent_data_\(i)") {
+          lastRecentUrls[i] = rc
+        }
       }
     }
     ud.set(recentTitles, forKey: "koda_recent_titles")
@@ -872,8 +950,9 @@ final class KodaSystemPlugin {
     WidgetCenter.shared.reloadAllTimelines()
 
     if cover.hasPrefix("http"), cover != lastCoverUrl {
-      lastCoverUrl = cover
-      downloadAndCacheCover(urlStr: cover, fileName: "koda_widget_cover.jpg")
+      downloadAndCacheCover(urlStr: cover, fileName: "koda_widget_cover.jpg", udKey: "koda_cover_data") {
+        lastCoverUrl = cover
+      }
     }
   }
 
@@ -1022,9 +1101,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>5.8.0</string>
+    <string>5.8.1</string>
     <key>CFBundleVersion</key>
-    <string>580</string>
+    <string>581</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>
@@ -1038,7 +1117,40 @@ WIDGET_SWIFT = r"""import WidgetKit
 import SwiftUI
 import UIKit
 
-private let kKodaAppGroup = "group.com.koda.player"
+private func kodaResolveWidgetAppGroup() -> String {
+    let fm = FileManager.default
+    let extBundle = Bundle.main.bundleIdentifier ?? "com.koda.player.KodaWidget"
+    var baseBundle = extBundle
+    if let dot = extBundle.lastIndex(of: ".") {
+        baseBundle = String(extBundle[..<dot])
+    }
+    var candidates: [String] = [
+        "group.com.koda.player",
+        "group.\(baseBundle)"
+    ]
+    if let provUrl = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+       let rawData = try? Data(contentsOf: provUrl),
+       let text = String(data: rawData, encoding: .isoLatin1),
+       let startRange = text.range(of: "com.apple.security.application-groups"),
+       let arrStart = text.range(of: "<array>", range: startRange.upperBound..<text.endIndex),
+       let arrEnd = text.range(of: "</array>", range: arrStart.upperBound..<text.endIndex) {
+        let block = String(text[arrStart.upperBound..<arrEnd.lowerBound])
+        for p in block.components(separatedBy: "<string>").dropFirst() {
+            if let endTag = p.range(of: "</string>") {
+                let gid = String(p[..<endTag.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if gid.hasPrefix("group."), !gid.contains("*"), !candidates.contains(gid) {
+                    candidates.insert(gid, at: 0)
+                }
+            }
+        }
+    }
+    for gid in candidates {
+        if fm.containerURL(forSecurityApplicationGroupIdentifier: gid) != nil {
+            return gid
+        }
+    }
+    return "group.com.koda.player"
+}
 
 struct KodaTrackEntry: TimelineEntry {
     let date: Date
@@ -1051,24 +1163,31 @@ struct KodaTrackEntry: TimelineEntry {
 }
 
 struct KodaWidgetProvider: TimelineProvider {
-    private static func loadImage(_ fileName: String) -> UIImage? {
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: kKodaAppGroup) else {
-            return nil
+    private static func loadImage(_ fileName: String, udKey: String, groupId: String, ud: UserDefaults) -> UIImage? {
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupId) {
+            let fileUrl = container.appendingPathComponent(fileName)
+            if let data = try? Data(contentsOf: fileUrl), let img = UIImage(data: data) {
+                return img
+            }
         }
-        let fileUrl = container.appendingPathComponent(fileName)
-        guard let data = try? Data(contentsOf: fileUrl) else { return nil }
-        return UIImage(data: data)
+        if let data = ud.data(forKey: udKey), let img = UIImage(data: data) {
+            return img
+        }
+        return nil
     }
 
     private func loadEntry() -> KodaTrackEntry {
-        let ud = UserDefaults(suiteName: kKodaAppGroup) ?? UserDefaults.standard
+        let gid = kodaResolveWidgetAppGroup()
+        let ud = UserDefaults(suiteName: gid) ?? UserDefaults.standard
         let title = ud.string(forKey: "koda_np_title")
         let artist = ud.string(forKey: "koda_np_artist")
         let isPlaying = ud.bool(forKey: "koda_np_playing")
         let progress = ud.double(forKey: "koda_np_progress")
 
-        let mainImg = Self.loadImage("koda_widget_cover.jpg")
-        let recents: [UIImage?] = (0..<4).map { Self.loadImage("koda_recent_\($0).jpg") }
+        let mainImg = Self.loadImage("koda_widget_cover.jpg", udKey: "koda_cover_data", groupId: gid, ud: ud)
+        let recents: [UIImage?] = (0..<4).map {
+            Self.loadImage("koda_recent_\($0).jpg", udKey: "koda_recent_data_\($0)", groupId: gid, ud: ud)
+        }
 
         let safeTitle = (title != nil && !title!.isEmpty) ? title! : "Моя волна"
         let safeArtist = (artist != nil && !artist!.isEmpty) ? artist! : "KODA Music"
@@ -1117,24 +1236,42 @@ private extension View {
     }
 }
 
-/// Sleek dark glass surface matching Yandex Music iOS 26 widgets
+private extension Image {
+    /// CRITICAL iOS 18 / iOS 26 FIX: preserves full-color album artwork in Dark/Tinted/Clear Home Screen mode!
+    /// Without this, iOS 26 turns album covers into solid flat white squares!
+    @ViewBuilder
+    func kodaFullColorCover() -> some View {
+        if #available(iOSApplicationExtension 18.0, *) {
+            self.widgetAccentedRenderingMode(.fullColor)
+        } else {
+            self
+        }
+    }
+}
+
+/// Sleek dark glass surface matching Yandex Music iOS 26 widgets (adapts cleanly to Clear/Tinted mode!)
 private struct KodaDarkGlassSurface: View {
+    @Environment(\.widgetRenderingMode) var renderingMode
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.125, green: 0.130, blue: 0.145),
-                    Color(red: 0.075, green: 0.078, blue: 0.090)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            RadialGradient(
-                colors: [Color.white.opacity(0.06), Color.clear],
-                center: .topLeading,
-                startRadius: 4,
-                endRadius: 140
-            )
+        if renderingMode == .fullColor {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.125, green: 0.130, blue: 0.145),
+                        Color(red: 0.075, green: 0.078, blue: 0.090)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [Color.white.opacity(0.06), Color.clear],
+                    center: .topLeading,
+                    startRadius: 4,
+                    endRadius: 140
+                )
+            }
+        } else {
+            Color.clear
         }
     }
 }
@@ -1149,6 +1286,7 @@ private struct KodaBrandMark: View {
 }
 
 private struct KodaCoverTile: View {
+    @Environment(\.widgetRenderingMode) var renderingMode
     let image: UIImage?
     let size: CGFloat
     let radius: CGFloat
@@ -1158,8 +1296,9 @@ private struct KodaCoverTile: View {
             if let img = image {
                 Image(uiImage: img)
                     .resizable()
+                    .kodaFullColorCover()
                     .scaledToFill()
-            } else {
+            } else if renderingMode == .fullColor {
                 ZStack {
                     LinearGradient(
                         colors: [Color(white: 0.22), Color(white: 0.12)],
@@ -1170,13 +1309,22 @@ private struct KodaCoverTile: View {
                         .font(.system(size: size * 0.32, weight: .semibold))
                         .foregroundColor(.white.opacity(0.45))
                 }
+            } else {
+                // In iOS 18/26 Tinted/Clear mode, never draw an opaque fill (which turns solid white!)
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                    Image(systemName: "music.note")
+                        .font(.system(size: size * 0.32, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.55))
+                }
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(Color.white.opacity(0.10), lineWidth: 0.6)
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.7)
         )
     }
 }
@@ -1318,6 +1466,7 @@ struct KodaRecentWidget: Widget {
 // ==================== WIDGET 4: «ПЛЕЕР KODA» (4x2 Full Player Controls + Lock Screen) ====================
 struct KodaPlayerWidgetView: View {
     @Environment(\.widgetFamily) var family
+    @Environment(\.widgetRenderingMode) var renderingMode
     var entry: KodaTrackEntry
     var body: some View {
         if family == .systemMedium {
@@ -1357,10 +1506,13 @@ struct KodaPlayerWidgetView: View {
                         Link(destination: URL(string: "koda://widget_toggle")!) {
                             Image(systemName: entry.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(.black)
+                                .foregroundColor(renderingMode == .fullColor ? .black : .white)
                                 .frame(width: 40, height: 40)
-                                .background(Color.white)
+                                .background(renderingMode == .fullColor ? Color.white : Color.white.opacity(0.16))
                                 .clipShape(Circle())
+                                .overlay(
+                                    Circle().stroke(Color.white.opacity(renderingMode == .fullColor ? 0.0 : 0.32), lineWidth: 1.0)
+                                )
                         }
                         Link(destination: URL(string: "koda://widget_next")!) {
                             Image(systemName: "forward.fill")

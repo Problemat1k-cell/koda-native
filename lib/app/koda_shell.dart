@@ -40,6 +40,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
   DateTime? _inactiveSince;
   bool _playerRouteActive = false;
   DateTime _lastSystemActionAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastAutoOpenAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _tabIndex = 0;
   bool _showSplash = true;
   bool _dockCollapsed = false;
@@ -85,7 +86,9 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
   }
 
   void _handleSystemAction(String action) {
-    _lastSystemActionAt = DateTime.now();
+    if (action != 'resume_from_island') {
+      _lastSystemActionAt = DateTime.now();
+    }
     final store = widget.store;
     switch (action) {
       case 'wave':
@@ -116,7 +119,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
         break;
       case 'downloads':
         _setTab(1);
-        final saved = store.likes.where((t) => store.isOfflineSaved(t)).toList();
+        final saved = store.offline.entries.map((e) => e.track).toList();
         Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => KodaPlaylistScreen(
@@ -133,6 +136,9 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
       case 'open_player':
       case 'player':
         _openFullPlayerFromSystem();
+        break;
+      case 'resume_from_island':
+        _maybeAutoOpenPlayerFromIsland();
         break;
       case 'widget_toggle':
         unawaited(store.togglePlayPause());
@@ -179,31 +185,37 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
     }
     if (state == AppLifecycleState.resumed) {
       final awayMs = _inactiveSince != null ? DateTime.now().difference(_inactiveSince!).inMilliseconds : 0;
-      final cameFromOutside = _wasBackgrounded || awayMs >= 350;
+      final cameFromOutside = _wasBackgrounded || awayMs >= 120;
       _wasBackgrounded = false;
       _inactiveSince = null;
 
-      final justHandledAction = DateTime.now().difference(_lastSystemActionAt).inMilliseconds < 900;
-      final store = widget.store;
-      if (Platform.isIOS &&
-          cameFromOutside &&
-          !justHandledAction &&
-          store.settings.autoOpenPlayerOnResume &&
-          (store.isPlaying || store.loadingTrack) &&
-          store.currentTrack != null &&
-          !_playerRouteActive) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _playerRouteActive) return;
-          if (widget.store.currentTrack != null) {
-            _openFullPlayerFromSystem();
-          }
-        });
+      if (cameFromOutside) {
+        _maybeAutoOpenPlayerFromIsland();
       }
     }
   }
 
+  void _maybeAutoOpenPlayerFromIsland() {
+    if (!Platform.isIOS || !mounted) return;
+    final store = widget.store;
+    if (!store.settings.autoOpenPlayerOnResume || store.currentTrack == null) return;
+    if (_playerRouteActive || KodaPlayerScreen.isOpen) return;
+    final now = DateTime.now();
+    if (now.difference(_lastAutoOpenAt).inMilliseconds < 1200) return;
+    // Never hijack explicit Quick Actions or Widget deep links (Search / Likes / Downloads / Wave)!
+    if (now.difference(_lastSystemActionAt).inMilliseconds < 1200) return;
+    _lastAutoOpenAt = now;
+    Future.delayed(const Duration(milliseconds: 110), () {
+      if (!mounted || _playerRouteActive || KodaPlayerScreen.isOpen) return;
+      if (DateTime.now().difference(_lastSystemActionAt).inMilliseconds < 1200) return;
+      if (widget.store.currentTrack != null) {
+        _openFullPlayerFromSystem();
+      }
+    });
+  }
+
   void _openFullPlayerFromSystem() {
-    if (_playerRouteActive || widget.store.currentTrack == null) return;
+    if (_playerRouteActive || KodaPlayerScreen.isOpen || widget.store.currentTrack == null) return;
     _playerRouteActive = true;
     Navigator.of(context)
         .push(
@@ -912,15 +924,16 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
 
                 // iPhone Dynamic Island tap-zone -> jumps directly into Full Player when music is active
                 if (Platform.isIOS &&
-                    topPad >= 50 &&
+                    topPad >= 44 &&
                     store.settings.autoOpenPlayerOnResume &&
                     store.currentTrack != null &&
-                    !_playerRouteActive)
+                    !_playerRouteActive &&
+                    !KodaPlayerScreen.isOpen)
                   Positioned(
                     top: 0,
-                    left: (mq.size.width - 176) / 2,
-                    width: 176,
-                    height: topPad + 4,
+                    left: (mq.size.width - 210) / 2,
+                    width: 210,
+                    height: topPad + 18,
                     child: GestureDetector(
                       behavior: HitTestBehavior.translucent,
                       onTap: () {

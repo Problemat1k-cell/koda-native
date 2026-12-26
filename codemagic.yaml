@@ -1,13 +1,13 @@
 workflows:
   ios-ipa:
-    name: KODA Native v5.8.0 iOS (.ipa)
+    name: KODA Native v5.8.1 iOS (.ipa)
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
       flutter: stable
       xcode: latest
     scripts:
-      - name: Generate iOS shell & apply KODA v5.8.0 Real-Time DSP bridge
+      - name: Generate iOS shell & apply KODA v5.8.1 Real-Time DSP bridge
         script: |
           flutter create --org com.koda --project-name koda_native --platforms=ios .
           python3 scripts/patch_ios.py

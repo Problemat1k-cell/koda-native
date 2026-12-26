@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
+import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +12,7 @@ import '../../../core/ui/koda_marquee.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
+import '../widgets/koda_track_sheets.dart';
 
 /// KODA v5.2 Cinematic Lyrics Screen (built around user's reference video):
 /// - Auto-hiding immersive chrome: top & bottom bars smoothly fade out after 3.5s of playback,
@@ -91,10 +92,21 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
     if (!mounted || !widget.store.isPlaying || !_result.synced) return;
     final rate = widget.store.fx.effectiveRate.clamp(0.5, 2.0);
     final elapsedMs = (DateTime.now().difference(_anchorWallTime).inMilliseconds * rate).round();
-    final clampedDelta = elapsedMs.clamp(0, 320);
+    // Smooth interpolation up to 420ms between just_audio position stream ticks (silky 120fps!)
+    final clampedDelta = elapsedMs.clamp(0, 420);
     final interp = Duration(milliseconds: _anchorAudioPos.inMilliseconds + clampedDelta);
     if (interp != _smoothPosNotifier.value) {
       _smoothPosNotifier.value = interp;
+      final cur = widget.store.currentTrack;
+      if (cur != null && _result.lines.isNotEmpty) {
+        final idx = _activeIndexAt(_effectivePosition(interp, cur.trackKey));
+        if (idx != _lastActiveIdx) {
+          _lastActiveIdx = idx;
+          if (!_userScrolled && idx >= 0 && idx < _lineKeys.length) {
+            _scrollToLine(idx);
+          }
+        }
+      }
     }
   }
 
@@ -129,7 +141,7 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
     if (!widget.store.isPlaying && !_chromeVisible) {
       setState(() => _chromeVisible = true);
       _autoHideTimer?.cancel();
-    } else if (widget.store.isPlaying && _chromeVisible) {
+    } else if (widget.store.isPlaying && _chromeVisible && (_autoHideTimer == null || !_autoHideTimer!.isActive)) {
       _scheduleAutoHide();
     }
   }
@@ -186,9 +198,20 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
 
   void _onPositionTick() {
     final rawPos = widget.store.positionNotifier.value;
+    final prevSmooth = _smoothPosNotifier.value;
+    final diffMs = rawPos.inMilliseconds - prevSmooth.inMilliseconds;
+
     _anchorAudioPos = rawPos;
     _anchorWallTime = DateTime.now();
-    _smoothPosNotifier.value = rawPos;
+
+    // Prevent micro backward jitter when just_audio tick arrives slightly behind wall-clock interpolation;
+    // immediately snap on real user seeks or track resets (|diff| > 320ms) or when paused.
+    if (!widget.store.isPlaying || diffMs > 0 || diffMs < -320) {
+      _smoothPosNotifier.value = rawPos;
+    } else {
+      // Keep anchor aligned with current smooth visual position so next frame continues seamlessly forward
+      _anchorAudioPos = prevSmooth;
+    }
 
     final cur = widget.store.currentTrack;
     if (!mounted || cur == null || !_result.synced || _result.lines.isEmpty) return;
@@ -447,11 +470,8 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
       fontSize: fontSize,
       fontWeight: _resolveWeight(s.lyricWeight),
       height: s.lyricLineHeight,
-      letterSpacing: -0.55,
+      letterSpacing: -0.45,
     );
-    final activeGlow = [
-      Shadow(color: Colors.white.withValues(alpha: 0.26), blurRadius: 16),
-    ];
 
     Widget textWidget;
     if (!_result.synced || s.lyricStyle == 'plain') {
@@ -461,7 +481,8 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
         style: baseStyle.copyWith(color: Colors.white.withValues(alpha: 0.92)),
       );
     } else if (!isActive) {
-      final alpha = isPast ? 0.28 : (distanceFromActive <= 1 ? 0.30 : (distanceFromActive == 2 ? 0.21 : 0.13));
+      // Exact Dotify contrast hierarchy: crisp readable inactive lines (34% -> 24% -> 16%)
+      final alpha = isPast ? 0.30 : (distanceFromActive <= 1 ? 0.34 : (distanceFromActive == 2 ? 0.24 : 0.16));
       textWidget = Text(
         line.text,
         textAlign: align,
@@ -471,11 +492,11 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
       textWidget = Text(
         line.text,
         textAlign: align,
-        style: baseStyle.copyWith(color: Colors.white, shadows: activeGlow),
+        style: baseStyle.copyWith(color: Colors.white),
       );
     } else {
       double progress = 0.0;
-      if (line.words.isNotEmpty && line.words.last.end > line.time) {
+      if (line.hasWordTimings && line.words.isNotEmpty) {
         final totalChars = line.text.length.clamp(1, 500);
         double weightedPos = 0.0;
         int charCursor = 0;
@@ -497,25 +518,24 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
         }
         progress = (weightedPos / totalChars).clamp(0.0, 1.0);
       } else {
-        final spanMs = math.max(350, line.endTime.inMilliseconds - line.time.inMilliseconds);
+        final spanMs = math.max(300, line.endTime.inMilliseconds - line.time.inMilliseconds);
         final elapsedMs = (pos.inMilliseconds - line.time.inMilliseconds).clamp(0, spanMs);
         progress = (elapsedMs / spanMs).clamp(0.0, 1.0);
       }
 
-      textWidget = _SmoothGradientLyricLine(
+      textWidget = _DotifySmoothLyricLine(
         text: line.text,
-        style: baseStyle.copyWith(color: Colors.white),
+        style: baseStyle,
         textAlign: align,
         progress: progress,
       );
     }
 
-    // Soft Apple Music / Dotify depth blur on distant inactive lines
     if (_result.synced && !isActive && distanceFromActive <= 2 && s.lyricStyle != 'plain' && s.lyricInactiveBlur > 0.02) {
       final sigma = (distanceFromActive.clamp(1, 3) * 0.85 * s.lyricInactiveBlur).clamp(0.0, 3.0);
       if (sigma > 0.25) {
         textWidget = ImageFiltered(
-          imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
           child: textWidget,
         );
       }
@@ -597,7 +617,7 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                 Opacity(
                   opacity: 0.24,
                   child: ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
                     child: CachedNetworkImage(
                       imageUrl: track.cover,
                       httpHeaders: kKodaImageHeaders,
@@ -869,6 +889,20 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                                   child: const Text('Aa', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
                                 ),
                               ),
+                              const SizedBox(width: 6),
+                              KodaTapScale(
+                                scale: 0.88,
+                                onTap: () {
+                                  _autoHideTimer?.cancel();
+                                  showKodaTrackActionsSheet(context, widget.store, track).whenComplete(_scheduleAutoHide);
+                                },
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.10), shape: BoxShape.circle),
+                                  child: const Center(child: KodaVectorIcon(KodaIcon.moreVertical, size: 17, color: Colors.white)),
+                                ),
+                              ),
                             ],
                           ),
 
@@ -1119,13 +1153,13 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
 }
 
 
-class _SmoothGradientLyricLine extends StatelessWidget {
+class _DotifySmoothLyricLine extends StatelessWidget {
   final String text;
   final TextStyle style;
   final TextAlign textAlign;
   final double progress;
 
-  const _SmoothGradientLyricLine({
+  const _DotifySmoothLyricLine({
     required this.text,
     required this.style,
     required this.textAlign,
@@ -1139,99 +1173,137 @@ class _SmoothGradientLyricLine extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 320.0;
-        final painter = TextPainter(
-          text: TextSpan(text: text, style: style),
+        final maxW = constraints.maxWidth.isFinite && constraints.maxWidth > 10.0
+            ? constraints.maxWidth
+            : 320.0;
+        final measurePainter = TextPainter(
+          text: TextSpan(text: text, style: style.copyWith(color: Colors.white)),
           textAlign: textAlign,
           textDirection: textDirection,
           textScaler: textScaler,
-        )..layout(maxWidth: maxW);
+        )..layout(minWidth: maxW, maxWidth: maxW);
 
-        final metrics = painter.computeLineMetrics();
-        if (metrics.isEmpty) {
-          return Text(text, textAlign: textAlign, style: style);
-        }
-
-        final lineWidths = metrics.map((m) => math.max(1.0, m.width)).toList();
-        final totalWidth = lineWidths.fold<double>(0.0, (a, b) => a + b);
-        final targetPx = progress.clamp(0.0, 1.0) * totalWidth;
-
-        final visualLines = <({String sub, double width, double fillFrac})>[];
-        double accW = 0.0;
-        int prevEnd = 0;
-        for (int i = 0; i < metrics.length; i++) {
-          final m = metrics[i];
-          final yCenter = m.baseline - m.ascent * 0.4;
-          int endOffset;
-          if (i == metrics.length - 1) {
-            endOffset = text.length;
-          } else {
-            final endPos = painter.getPositionForOffset(Offset(m.left + m.width + 2.0, yCenter));
-            endOffset = endPos.offset.clamp(prevEnd, text.length);
-            while (endOffset < text.length && text[endOffset] == ' ') {
-              endOffset++;
-            }
-          }
-          final sub = text.substring(prevEnd, endOffset).trimRight();
-          prevEnd = endOffset;
-
-          final lw = lineWidths[i];
-          final frac = ((targetPx - accW) / lw).clamp(0.0, 1.0);
-          accW += lw;
-          if (sub.isNotEmpty) {
-            visualLines.add((sub: sub, width: lw, fillFrac: frac));
-          }
-        }
-
-        final crossAlign = textAlign == TextAlign.center ? CrossAxisAlignment.center : CrossAxisAlignment.start;
-        final softGlow = [
-          Shadow(color: Colors.white.withValues(alpha: 0.24), blurRadius: 14),
-        ];
-
-        return Column(
-          crossAxisAlignment: crossAlign,
-          mainAxisSize: MainAxisSize.min,
-          children: visualLines.map((vl) {
-            if (vl.fillFrac >= 0.999) {
-              return Text(
-                vl.sub,
-                textAlign: textAlign,
-                style: style.copyWith(color: Colors.white, shadows: softGlow),
-              );
-            }
-            if (vl.fillFrac <= 0.001) {
-              return Text(
-                vl.sub,
-                textAlign: textAlign,
-                style: style.copyWith(color: Colors.white.withValues(alpha: 0.34)),
-              );
-            }
-            final feather = (28.0 / math.max(60.0, vl.width)).clamp(0.06, 0.24);
-            final s1 = (vl.fillFrac - feather * 0.45).clamp(0.0, 1.0);
-            final s2 = (vl.fillFrac + feather * 0.55).clamp(s1 + 0.001, 1.0);
-
-            return ShaderMask(
-              blendMode: BlendMode.srcIn,
-              shaderCallback: (bounds) => LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Colors.white,
-                  Colors.white,
-                  Colors.white.withValues(alpha: 0.34),
-                  Colors.white.withValues(alpha: 0.34),
-                ],
-                stops: [0.0, s1, s2, 1.0],
-              ).createShader(bounds),
-              child: Text(
-                vl.sub,
-                textAlign: textAlign,
-                style: style.copyWith(color: Colors.white, shadows: softGlow),
-              ),
-            );
-          }).toList(),
+        final h = math.max(1.0, measurePainter.height);
+        return SizedBox(
+          width: maxW,
+          height: h,
+          child: CustomPaint(
+            size: Size(maxW, h),
+            painter: _DotifySmoothLyricPainter(
+              text: text,
+              style: style,
+              textAlign: textAlign,
+              textDirection: textDirection,
+              textScaler: textScaler,
+              progress: progress.clamp(0.0, 1.0),
+            ),
+          ),
         );
       },
     );
   }
+}
+
+/// Zero-crash, zero-substring 120fps pixel-gradient horizontal sweep across every wrapped line.
+/// Renders the full paragraph once in dimmed grey (36% white), then reveals pure white line-by-line
+/// with a soft ~28px feathered `TileMode.clamp` alpha edge — exact match to Dotify!
+class _DotifySmoothLyricPainter extends CustomPainter {
+  final String text;
+  final TextStyle style;
+  final TextAlign textAlign;
+  final TextDirection textDirection;
+  final TextScaler textScaler;
+  final double progress;
+
+  const _DotifySmoothLyricPainter({
+    required this.text,
+    required this.style,
+    required this.textAlign,
+    required this.textDirection,
+    required this.textScaler,
+    required this.progress,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (text.isEmpty || size.width <= 0 || size.height <= 0) return;
+
+    final dimPainter = TextPainter(
+      text: TextSpan(text: text, style: style.copyWith(color: Colors.white.withValues(alpha: 0.36))),
+      textAlign: textAlign,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout(minWidth: size.width, maxWidth: size.width);
+
+    // 1. Always paint the full multi-line paragraph cleanly in dimmed color
+    dimPainter.paint(canvas, Offset.zero);
+    if (progress <= 0.001) return;
+
+    final brightPainter = TextPainter(
+      text: TextSpan(text: text, style: style.copyWith(color: Colors.white)),
+      textAlign: textAlign,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout(minWidth: size.width, maxWidth: size.width);
+
+    if (progress >= 0.999) {
+      brightPainter.paint(canvas, Offset.zero);
+      return;
+    }
+
+    final metrics = dimPainter.computeLineMetrics();
+    if (metrics.isEmpty) {
+      brightPainter.paint(canvas, Offset.zero);
+      return;
+    }
+
+    double totalW = 0.0;
+    for (final m in metrics) {
+      totalW += math.max(1.0, m.width);
+    }
+    final targetPx = progress * totalW;
+    const double featherPx = 28.0;
+
+    double accW = 0.0;
+    for (final m in metrics) {
+      final lw = math.max(1.0, m.width);
+      final frac = ((targetPx - accW) / lw).clamp(0.0, 1.0);
+      accW += lw;
+      if (frac <= 0.001) continue;
+
+      final lineTop = math.max(0.0, m.baseline - m.ascent - 3.0);
+      final lineBot = math.min(size.height, m.baseline + m.descent + 4.0);
+      final lineRect = Rect.fromLTRB(0.0, lineTop, size.width, lineBot);
+
+      if (frac >= 0.999) {
+        canvas.save();
+        canvas.clipRect(lineRect);
+        brightPainter.paint(canvas, Offset.zero);
+        canvas.restore();
+      } else {
+        final edgeX = m.left + frac * lw;
+        final fadeStart = edgeX - featherPx * 0.55;
+        final fadeEnd = edgeX + featherPx * 0.45;
+
+        canvas.saveLayer(lineRect, Paint());
+        canvas.clipRect(lineRect);
+        brightPainter.paint(canvas, Offset.zero);
+        final maskPaint = Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = ui.Gradient.linear(
+            Offset(fadeStart, 0.0),
+            Offset(fadeEnd, 0.0),
+            const [Colors.white, Colors.transparent],
+            const [0.0, 1.0],
+            TileMode.clamp,
+          );
+        canvas.drawRect(lineRect, maskPaint);
+        canvas.restore();
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DotifySmoothLyricPainter old) =>
+      old.progress != progress || old.text != text || old.style != style || old.textAlign != textAlign;
 }

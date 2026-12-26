@@ -23,6 +23,7 @@ import 'koda_lyrics_screen.dart';
 /// - Real dominant cover color glow/tint + 3 layouts (`cover`, `vinyl`, `full`)
 /// - Smooth Marquee title for long track names + Hero morph from Mini-Player + interactive drag-down dismiss
 class KodaPlayerScreen extends StatefulWidget {
+  static bool isOpen = false;
   final KodaStore store;
   final void Function(String artistName, String picture)? onOpenArtist;
 
@@ -58,6 +59,7 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
   @override
   void initState() {
     super.initState();
+    KodaPlayerScreen.isOpen = true;
     _lastKnownQueueIndex = widget.store.queueIndex;
     _lastKnownQueueLen = widget.store.queue.length;
     _pageCtrl = PageController(
@@ -92,11 +94,14 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
     if (qLen != _lastKnownQueueLen && qIdx != _lastKnownQueueIndex) {
       _lastKnownQueueLen = qLen;
       _lastKnownQueueIndex = qIdx;
-      if (_pageCtrl.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_pageCtrl.hasClients) return;
+        final safeLen = widget.store.queue.length;
+        if (safeLen == 0) return;
         _programmaticScroll = true;
-        _pageCtrl.jumpToPage(qIdx.clamp(0, qLen - 1));
+        _pageCtrl.jumpToPage(widget.store.queueIndex.clamp(0, safeLen - 1));
         _programmaticScroll = false;
-      }
+      });
       return;
     }
 
@@ -130,6 +135,7 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
 
   @override
   void dispose() {
+    KodaPlayerScreen.isOpen = false;
     widget.store.removeListener(_onStoreSync);
     _pageCtrl.dispose();
     _snapCtrl.dispose();
