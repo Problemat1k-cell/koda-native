@@ -230,7 +230,7 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
     if (ctx != null) {
       Scrollable.ensureVisible(
         ctx,
-        alignment: 0.27,
+        alignment: 0.25,
         duration: const Duration(milliseconds: 460),
         curve: Curves.easeOutCubic,
       );
@@ -531,8 +531,8 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
       );
     }
 
-    if (_result.synced && !isActive && distanceFromActive <= 2 && s.lyricStyle != 'plain' && s.lyricInactiveBlur > 0.02) {
-      final sigma = (distanceFromActive.clamp(1, 3) * 0.85 * s.lyricInactiveBlur).clamp(0.0, 3.0);
+    if (_result.synced && !isActive && distanceFromActive >= 2 && s.lyricStyle != 'plain' && s.lyricInactiveBlur > 0.02) {
+      final sigma = ((distanceFromActive - 1).clamp(1, 3) * 0.75 * s.lyricInactiveBlur).clamp(0.0, 2.4);
       if (sigma > 0.25) {
         textWidget = ImageFiltered(
           imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
@@ -676,12 +676,39 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                               ),
                             )
                           : ShaderMask(
-                              shaderCallback: (rect) => const LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-                                stops: [0.0, 0.11, 0.87, 1.0],
-                              ).createShader(rect),
+                              shaderCallback: (rect) {
+                                final h = math.max(300.0, rect.height);
+                                final double topZero;
+                                final double topFull;
+                                final double botFull;
+                                final double botZero;
+                                if (_chromeVisible) {
+                                  final topPx = topPad + (_showTimingBar ? 114.0 : 66.0);
+                                  final botPx = bottomPad + 148.0;
+                                  topZero = (topPx / h).clamp(0.05, 0.24);
+                                  topFull = (topZero + 0.055).clamp(topZero + 0.01, 0.34);
+                                  botZero = (1.0 - (botPx / h)).clamp(0.60, 0.86);
+                                  botFull = (botZero - 0.085).clamp(topFull + 0.05, botZero - 0.01);
+                                } else {
+                                  topZero = (topPad / h * 0.45).clamp(0.01, 0.05);
+                                  topFull = (topZero + 0.08).clamp(topZero + 0.02, 0.16);
+                                  botZero = 0.975;
+                                  botFull = 0.86;
+                                }
+                                return LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: const [
+                                    Colors.transparent,
+                                    Colors.transparent,
+                                    Colors.white,
+                                    Colors.white,
+                                    Colors.transparent,
+                                    Colors.transparent,
+                                  ],
+                                  stops: [0.0, topZero, topFull, botFull, botZero, 1.0],
+                                ).createShader(rect);
+                              },
                               blendMode: BlendMode.dstIn,
                               child: NotificationListener<UserScrollNotification>(
                                 onNotification: (_) {
@@ -709,9 +736,9 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                                       physics: const BouncingScrollPhysics(),
                                       padding: EdgeInsets.fromLTRB(
                                         26,
-                                        topPad + (_chromeVisible ? 88 : 54),
+                                        topPad + (_chromeVisible ? (_showTimingBar ? 132 : 96) : 64),
                                         26,
-                                        bottomPad + (_chromeVisible ? 154 : 84),
+                                        bottomPad + (_chromeVisible ? 220 : 140),
                                       ),
                                       child: Column(
                                         crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
@@ -736,7 +763,7 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                                                     }
                                                   : () => _revealChrome(),
                                               child: Padding(
-                                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                                padding: const EdgeInsets.symmetric(vertical: 13),
                                                 child: AnimatedScale(
                                                   scale: isAct ? 1.0 : 0.965,
                                                   alignment: centered ? Alignment.center : Alignment.centerLeft,
@@ -985,7 +1012,12 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                         gradient: LinearGradient(
                           begin: Alignment.bottomCenter,
                           end: Alignment.topCenter,
-                          colors: [Colors.black.withValues(alpha: 0.82), Colors.transparent],
+                          colors: [
+                            Colors.black.withValues(alpha: 0.92),
+                            Colors.black.withValues(alpha: 0.68),
+                            Colors.transparent,
+                          ],
+                          stops: const [0.0, 0.72, 1.0],
                         ),
                       ),
                       child: Column(
@@ -1184,6 +1216,7 @@ class _DotifySmoothLyricLine extends StatelessWidget {
         )..layout(minWidth: maxW, maxWidth: maxW);
 
         final h = math.max(1.0, measurePainter.height);
+        measurePainter.dispose();
         return SizedBox(
           width: maxW,
           height: h,
@@ -1228,16 +1261,45 @@ class _DotifySmoothLyricPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (text.isEmpty || size.width <= 0 || size.height <= 0) return;
 
+    final Color dimColor = Colors.white.withValues(alpha: 0.36);
+
+    if (progress <= 0.001) {
+      final p = TextPainter(
+        text: TextSpan(text: text, style: style.copyWith(color: dimColor)),
+        textAlign: textAlign,
+        textDirection: textDirection,
+        textScaler: textScaler,
+      )..layout(minWidth: size.width, maxWidth: size.width);
+      p.paint(canvas, Offset.zero);
+      p.dispose();
+      return;
+    }
+
+    if (progress >= 0.999) {
+      final p = TextPainter(
+        text: TextSpan(text: text, style: style.copyWith(color: Colors.white)),
+        textAlign: textAlign,
+        textDirection: textDirection,
+        textScaler: textScaler,
+      )..layout(minWidth: size.width, maxWidth: size.width);
+      p.paint(canvas, Offset.zero);
+      p.dispose();
+      return;
+    }
+
     final dimPainter = TextPainter(
-      text: TextSpan(text: text, style: style.copyWith(color: Colors.white.withValues(alpha: 0.36))),
+      text: TextSpan(text: text, style: style.copyWith(color: dimColor)),
       textAlign: textAlign,
       textDirection: textDirection,
       textScaler: textScaler,
     )..layout(minWidth: size.width, maxWidth: size.width);
 
-    // 1. Always paint the full multi-line paragraph cleanly in dimmed color
-    dimPainter.paint(canvas, Offset.zero);
-    if (progress <= 0.001) return;
+    final metrics = dimPainter.computeLineMetrics();
+    if (metrics.isEmpty) {
+      dimPainter.paint(canvas, Offset.zero);
+      dimPainter.dispose();
+      return;
+    }
 
     final brightPainter = TextPainter(
       text: TextSpan(text: text, style: style.copyWith(color: Colors.white)),
@@ -1246,60 +1308,69 @@ class _DotifySmoothLyricPainter extends CustomPainter {
       textScaler: textScaler,
     )..layout(minWidth: size.width, maxWidth: size.width);
 
-    if (progress >= 0.999) {
-      brightPainter.paint(canvas, Offset.zero);
-      return;
-    }
+    try {
+      double totalW = 0.0;
+      for (final m in metrics) {
+        totalW += math.max(1.0, m.width);
+      }
+      final targetPx = progress * totalW;
+      const double featherPx = 28.0;
 
-    final metrics = dimPainter.computeLineMetrics();
-    if (metrics.isEmpty) {
-      brightPainter.paint(canvas, Offset.zero);
-      return;
-    }
+      double accW = 0.0;
+      for (int i = 0; i < metrics.length; i++) {
+        final m = metrics[i];
+        final lw = math.max(1.0, m.width);
+        final frac = ((targetPx - accW) / lw).clamp(0.0, 1.0);
+        accW += lw;
 
-    double totalW = 0.0;
-    for (final m in metrics) {
-      totalW += math.max(1.0, m.width);
-    }
-    final targetPx = progress * totalW;
-    const double featherPx = 28.0;
+        final double bandTop = i == 0
+            ? 0.0
+            : ((metrics[i - 1].baseline + metrics[i - 1].descent + m.baseline - m.ascent) * 0.5).clamp(0.0, size.height);
+        final double bandBot = i == metrics.length - 1
+            ? size.height
+            : ((m.baseline + m.descent + metrics[i + 1].baseline - metrics[i + 1].ascent) * 0.5).clamp(bandTop, size.height);
+        final bandRect = Rect.fromLTRB(0.0, bandTop, size.width, bandBot);
 
-    double accW = 0.0;
-    for (final m in metrics) {
-      final lw = math.max(1.0, m.width);
-      final frac = ((targetPx - accW) / lw).clamp(0.0, 1.0);
-      accW += lw;
-      if (frac <= 0.001) continue;
-
-      final lineTop = math.max(0.0, m.baseline - m.ascent - 3.0);
-      final lineBot = math.min(size.height, m.baseline + m.descent + 4.0);
-      final lineRect = Rect.fromLTRB(0.0, lineTop, size.width, lineBot);
-
-      if (frac >= 0.999) {
         canvas.save();
-        canvas.clipRect(lineRect);
-        brightPainter.paint(canvas, Offset.zero);
-        canvas.restore();
-      } else {
-        final edgeX = m.left + frac * lw;
-        final fadeStart = edgeX - featherPx * 0.55;
-        final fadeEnd = edgeX + featherPx * 0.45;
-
-        canvas.saveLayer(lineRect, Paint());
-        canvas.clipRect(lineRect);
-        brightPainter.paint(canvas, Offset.zero);
-        final maskPaint = Paint()
-          ..blendMode = BlendMode.dstIn
-          ..shader = ui.Gradient.linear(
-            Offset(fadeStart, 0.0),
-            Offset(fadeEnd, 0.0),
-            const [Colors.white, Colors.transparent],
-            const [0.0, 1.0],
-            TileMode.clamp,
+        canvas.clipRect(bandRect);
+        if (frac >= 0.999) {
+          brightPainter.paint(canvas, Offset.zero);
+        } else if (frac <= 0.001) {
+          dimPainter.paint(canvas, Offset.zero);
+        } else {
+          final edgeX = m.left + frac * lw;
+          final fadeStart = edgeX - featherPx * 0.55;
+          final fadeEnd = edgeX + featherPx * 0.45;
+          final gradPaint = Paint()
+            ..shader = ui.Gradient.linear(
+              Offset(fadeStart, 0.0),
+              Offset(fadeEnd, 0.0),
+              [Colors.white, dimColor],
+              const [0.0, 1.0],
+              TileMode.clamp,
+            );
+          final sweepStyle = TextStyle(
+            fontFamily: style.fontFamily,
+            fontSize: style.fontSize,
+            fontWeight: style.fontWeight,
+            height: style.height,
+            letterSpacing: style.letterSpacing,
+            foreground: gradPaint,
           );
-        canvas.drawRect(lineRect, maskPaint);
+          final sweepPainter = TextPainter(
+            text: TextSpan(text: text, style: sweepStyle),
+            textAlign: textAlign,
+            textDirection: textDirection,
+            textScaler: textScaler,
+          )..layout(minWidth: size.width, maxWidth: size.width);
+          sweepPainter.paint(canvas, Offset.zero);
+          sweepPainter.dispose();
+        }
         canvas.restore();
       }
+    } finally {
+      dimPainter.dispose();
+      brightPainter.dispose();
     }
   }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:koda_native/core/theme/koda_theme.dart';
 import 'package:koda_native/data/models/koda_models.dart';
+import 'package:koda_native/data/services/koda_api.dart';
 import 'package:koda_native/data/wave/wave_engine_v3.dart';
 
 void main() {
@@ -207,5 +208,24 @@ void main() {
       }
       expect(buildKodaTheme(KodaPalette.resolve(preset: preset, isLight: false), fontFamily: 'KodaDisplay').brightness, isNotNull);
     }
+  });
+
+  test('LRC synced lyrics parser handles timestamps, multi-tag lines, offset & word timings', () {
+    final api = KodaApiClient();
+    final res = api.parseLrcPayload({
+      'syncedLyrics': '[offset:200]\n'
+          '[00:12.34] Она съест мой мозг\n'
+          '[00:16.80][01:24.50] Ни одну другую\n'
+          '[00:20.15] <00:20.15>Я <00:20.50>на <00:20.90>нервах\n',
+      'plainLyrics': 'Fallback plain',
+    });
+    expect(res, isNotNull);
+    expect(res!.synced, isTrue);
+    expect(res.lines.length, 4);
+    expect(res.lines.first.time.inMilliseconds, 12140);
+    expect(res.lines.first.text, 'Она съест мой мозг');
+    expect(res.lines[2].hasWordTimings, isTrue);
+    expect(res.lines[2].words.length, 3);
+    expect(res.lines.last.time.inMilliseconds, 84300);
   });
 }

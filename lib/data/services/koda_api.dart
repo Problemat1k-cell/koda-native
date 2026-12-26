@@ -961,16 +961,30 @@ class KodaApiClient {
   }
 
   // ==================== DURATION-MATCHED SYNCED & ENHANCED LRC LYRICS (CACHED) ====================
-  KodaLyricsResult? _parseLrcPayload(Map item) {
-    final syncedRaw = (item['syncedLyrics'] ?? '').toString().trim();
+  static const Map<String, String> _lrcHeaders = {
+    'User-Agent': 'KODA-Music/5.8.2 (https://github.com/Problemat1k-cell/koda-native)',
+    'Accept': 'application/json',
+  };
+
+  KodaLyricsResult? parseLrcPayload(Map item) {
+    final syncedRaw = (item['syncedLyrics'] ?? '').toString().replaceAll('\r', '').trim();
     if (syncedRaw.isNotEmpty) {
       final rawEntries = <({Duration time, String text})>[];
-      final lineRe = RegExp(r'^((?:\[\d+:\d+(?:\.\d+)?\])+)\s*(.*)\$');
+      final lineRe = RegExp(r'^((?:\[\d+:\d+(?:\.\d+)?\])+)\s*(.*)$');
       final tagRe = RegExp(r'\[(\d+):(\d+(?:\.\d+)?)\]');
       final wordTagRe = RegExp(r'<(\d+):(\d+(?:\.\d+)?)>');
+      final offsetRe = RegExp(r'^\[offset:([+-]?\d+)\]$', caseSensitive: false);
+      int lrcOffsetMs = 0;
 
       for (final raw in syncedRaw.split('\n')) {
-        final m = lineRe.firstMatch(raw.trim());
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) continue;
+        final om = offsetRe.firstMatch(trimmed);
+        if (om != null) {
+          lrcOffsetMs = int.tryParse(om.group(1) ?? '0') ?? 0;
+          continue;
+        }
+        final m = lineRe.firstMatch(trimmed);
         if (m == null) continue;
         final tagsStr = m.group(1) ?? '';
         final body = (m.group(2) ?? '').trim();
@@ -978,8 +992,9 @@ class KodaApiClient {
         for (final tm in tagRe.allMatches(tagsStr)) {
           final mins = int.tryParse(tm.group(1) ?? '0') ?? 0;
           final secs = double.tryParse(tm.group(2) ?? '0') ?? 0.0;
+          final ms = (((mins * 60 + secs) * 1000).round() - lrcOffsetMs).clamp(0, 7200000);
           rawEntries.add((
-            time: Duration(milliseconds: ((mins * 60 + secs) * 1000).round()),
+            time: Duration(milliseconds: ms),
             text: body,
           ));
         }
@@ -1069,12 +1084,15 @@ class KodaApiClient {
       if (targetDur > 20) {
         try {
           final exactResp = await _http
-              .get(Uri.parse('https://lrclib.net/api/get?track_name=$tEnc&artist_name=$aEnc&duration=$targetDur'))
+              .get(
+                Uri.parse('https://lrclib.net/api/get?track_name=$tEnc&artist_name=$aEnc&duration=$targetDur'),
+                headers: _lrcHeaders,
+              )
               .timeout(const Duration(seconds: 5));
           if (exactResp.statusCode == 200) {
             final exactMap = jsonDecode(utf8.decode(exactResp.bodyBytes));
             if (exactMap is Map && (exactMap['syncedLyrics'] ?? '').toString().trim().isNotEmpty) {
-              final parsed = _parseLrcPayload(exactMap);
+              final parsed = parseLrcPayload(exactMap);
               if (parsed != null && parsed.synced) {
                 _lyricsCache[track.trackKey] = parsed;
                 return parsed;
@@ -1084,47 +1102,92 @@ class KodaApiClient {
         } catch (_) {}
       }
 
-      List<Map> candidates = [];
+      final candidates = <Map>[];
+      final seenIds = <String>{};
+      void addItems(dynamic data) {
+        if (data is! List) return;
+        for (final item in data.whereType<Map>()) {
+          final id = (item['id'] ?? '${item['trackName']}_${item['artistName']}_${item['duration']}').toString();
+          if (seenIds.add(id)) candidates.add(item);
+        }
+      }
+
       final resp = await _http
-          .get(Uri.parse('https://lrclib.net/api/search?track_name=$tEnc&artist_name=$aEnc'))
+          .get(
+            Uri.parse('https://lrclib.net/api/search?track_name=$tEnc&artist_name=$aEnc'),
+            headers: _lrcHeaders,
+          )
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode == 200) {
-        final data = jsonDecode(utf8.decode(resp.bodyBytes));
-        if (data is List) candidates = data.whereType<Map>().toList();
+        addItems(jsonDecode(utf8.decode(resp.bodyBytes)));
       }
-      if (candidates.isEmpty) {
-        final qEnc = Uri.encodeQueryComponent('$cleanArtist $cleanTitle');
-        final qResp = await _http
-            .get(Uri.parse('https://lrclib.net/api/search?q=$qEnc'))
-            .timeout(const Duration(seconds: 6));
-        if (qResp.statusCode == 200) {
-          final data = jsonDecode(utf8.decode(qResp.bodyBytes));
-          if (data is List) candidates = data.whereType<Map>().toList();
-        }
+
+      bool hasAnySynced() => candidates.any((c) => (c['syncedLyrics'] ?? '').toString().trim().isNotEmpty);
+
+      // If multi-artist track (e.g. "YUNG TRAPPA, ЛСП") or no synced match yet, broaden search cleanly!
+      if (!hasAnySynced()) {
+        final fullArtist = track.artistsDisplay.trim();
+        final queries = <String>{
+          '$cleanArtist $cleanTitle',
+          if (fullArtist.isNotEmpty && fullArtist != cleanArtist) '$fullArtist $cleanTitle',
+          if (track.artists.length > 1) '${track.artists[1].trim()} $cleanTitle',
+        };
+        await Future.wait(queries.map((q) async {
+          try {
+            final qEnc = Uri.encodeQueryComponent(q);
+            final qResp = await _http
+                .get(Uri.parse('https://lrclib.net/api/search?q=$qEnc'), headers: _lrcHeaders)
+                .timeout(const Duration(seconds: 5));
+            if (qResp.statusCode == 200) {
+              addItems(jsonDecode(utf8.decode(qResp.bodyBytes)));
+            }
+          } catch (_) {}
+        }));
       }
       if (candidates.isEmpty) return const KodaLyricsResult();
 
       final normT = KodaTrack.normalizeSearchText(cleanTitle);
-      final normA = KodaTrack.normalizeSearchText(cleanArtist);
+      final normArtists = <String>{
+        KodaTrack.normalizeSearchText(cleanArtist),
+        ...track.artists.map(KodaTrack.normalizeSearchText),
+      }..removeWhere((s) => s.isEmpty);
 
       double scoreCandidate(Map item) {
         final hasSynced = (item['syncedLyrics'] ?? '').toString().trim().isNotEmpty;
         final hasPlain = (item['plainLyrics'] ?? '').toString().trim().isNotEmpty;
         if (!hasSynced && !hasPlain) return -1000.0;
 
-        double sc = hasSynced ? 100.0 : 10.0;
+        double sc = hasSynced ? 120.0 : 10.0;
         final itemT = KodaTrack.normalizeSearchText((item['trackName'] ?? item['name'] ?? '').toString());
         final itemA = KodaTrack.normalizeSearchText((item['artistName'] ?? '').toString());
 
+        final bool titleMatch = itemT == normT || (normT.length >= 3 && (itemT.contains(normT) || normT.contains(itemT)));
         if (itemT == normT) {
-          sc += 30.0;
-        } else if (itemT.contains(normT) || normT.contains(itemT)) {
-          sc += 15.0;
+          sc += 34.0;
+        } else if (titleMatch) {
+          sc += 18.0;
+        } else {
+          sc -= 55.0;
         }
-        if (itemA == normA) {
-          sc += 25.0;
-        } else if (itemA.contains(normA) || normA.contains(itemA)) {
-          sc += 12.0;
+
+        bool artExact = false;
+        bool artPartial = false;
+        for (final na in normArtists) {
+          if (itemA == na) {
+            artExact = true;
+            break;
+          }
+          if (na.length >= 2 && (itemA.contains(na) || na.contains(itemA))) {
+            artPartial = true;
+          }
+        }
+        if (!titleMatch && !artExact && !artPartial) return -1000.0;
+        if (artExact) {
+          sc += 28.0;
+        } else if (artPartial) {
+          sc += 18.0;
+        } else {
+          sc -= 50.0;
         }
 
         final itemDur = (item['duration'] is num) ? (item['duration'] as num).round() : 0;
@@ -1145,7 +1208,8 @@ class KodaApiClient {
 
       candidates.sort((a, b) => scoreCandidate(b).compareTo(scoreCandidate(a)));
       for (final best in candidates) {
-        final parsed = _parseLrcPayload(best);
+        if (scoreCandidate(best) < 0.0) continue;
+        final parsed = parseLrcPayload(best);
         if (parsed != null && parsed.lines.isNotEmpty) {
           _lyricsCache[track.trackKey] = parsed;
           return parsed;

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../main.dart';
 import 'koda_desktop_shell.dart';
 import '../core/theme/koda_theme.dart';
 import '../core/ui/koda_artwork.dart';
@@ -198,16 +199,15 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
   void _maybeAutoOpenPlayerFromIsland() {
     if (!Platform.isIOS || !mounted) return;
     final store = widget.store;
-    if (!store.settings.autoOpenPlayerOnResume || store.currentTrack == null) return;
+    if (!store.settings.autoOpenPlayerOnResume || !store.hasLiveIslandSession || store.currentTrack == null) return;
     if (_playerRouteActive || KodaPlayerScreen.isOpen) return;
     final now = DateTime.now();
-    if (now.difference(_lastAutoOpenAt).inMilliseconds < 1200) return;
-    // Never hijack explicit Quick Actions or Widget deep links (Search / Likes / Downloads / Wave)!
-    if (now.difference(_lastSystemActionAt).inMilliseconds < 1200) return;
+    if (now.difference(_lastAutoOpenAt).inMilliseconds < 1000) return;
+    if (now.difference(_lastSystemActionAt).inMilliseconds < 1000) return;
     _lastAutoOpenAt = now;
-    Future.delayed(const Duration(milliseconds: 110), () {
+    Future.delayed(const Duration(milliseconds: 140), () {
       if (!mounted || _playerRouteActive || KodaPlayerScreen.isOpen) return;
-      if (DateTime.now().difference(_lastSystemActionAt).inMilliseconds < 1200) return;
+      if (DateTime.now().difference(_lastSystemActionAt).inMilliseconds < 1000) return;
       if (widget.store.currentTrack != null) {
         _openFullPlayerFromSystem();
       }
@@ -216,12 +216,16 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
 
   void _openFullPlayerFromSystem() {
     if (_playerRouteActive || KodaPlayerScreen.isOpen || widget.store.currentTrack == null) return;
+    final nav = kodaNavigatorKey.currentState ?? Navigator.maybeOf(context, rootNavigator: true);
+    if (nav == null) return;
     _playerRouteActive = true;
-    Navigator.of(context)
+    nav
         .push(
           PageRouteBuilder<void>(
-            transitionDuration: const Duration(milliseconds: 300),
-            reverseTransitionDuration: const Duration(milliseconds: 240),
+            opaque: false,
+            barrierColor: Colors.black.withValues(alpha: 0.52),
+            transitionDuration: const Duration(milliseconds: 320),
+            reverseTransitionDuration: const Duration(milliseconds: 250),
             pageBuilder: (_, __, ___) => KodaPlayerScreen(
               store: widget.store,
               onOpenArtist: _openArtist,
@@ -847,6 +851,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
         }
 
         return Scaffold(
+          primary: false,
           backgroundColor: p.bg,
           resizeToAvoidBottomInset: false,
           body: Stack(
@@ -922,20 +927,20 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
                     ),
                   ),
 
-                // iPhone Dynamic Island tap-zone -> jumps directly into Full Player when music is active
+                // iPhone Dynamic Island / top-bar tap-zone -> jumps directly into Full Player when music is active
                 if (Platform.isIOS &&
-                    topPad >= 44 &&
+                    topPad >= 40 &&
                     store.settings.autoOpenPlayerOnResume &&
                     store.currentTrack != null &&
                     !_playerRouteActive &&
                     !KodaPlayerScreen.isOpen)
                   Positioned(
                     top: 0,
-                    left: (mq.size.width - 210) / 2,
-                    width: 210,
-                    height: topPad + 18,
+                    left: 64,
+                    right: 64,
+                    height: topPad > 4 ? topPad - 2 : topPad,
                     child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
+                      behavior: HitTestBehavior.opaque,
                       onTap: () {
                         store.hapticLight();
                         _openFullPlayerFromSystem();

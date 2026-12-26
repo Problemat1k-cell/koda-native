@@ -143,6 +143,7 @@ class KodaStore extends ChangeNotifier {
   final Map<String, bool> _preferredUncensoredByTrack = {};
   String _lastNowPlayingSig = '';
   int _lastNowPlayingMs = 0;
+  int _lastActiveAudioMs = 0;
 
   final ValueNotifier<Duration> positionNotifier = ValueNotifier(Duration.zero);
   final ValueNotifier<Duration> durationNotifier = ValueNotifier(Duration.zero);
@@ -235,8 +236,12 @@ class KodaStore extends ChangeNotifier {
   String get playContext => _playContext;
   bool get isPlaying => _isPlaying;
   bool get loadingTrack => _loadingTrack;
+  bool get hasLiveIslandSession =>
+      _isPlaying ||
+      _loadingTrack ||
+      (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 60000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '5.8.1';
+  static const String appVersion = '5.8.2';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -500,8 +505,12 @@ class KodaStore extends ChangeNotifier {
         _hasRestoredPosition = false;
         _stallWatchdogTimer?.cancel();
       }
+      if (nowPlaying) {
+        _lastActiveAudioMs = DateTime.now().millisecondsSinceEpoch;
+      }
       if (_isPlaying != nowPlaying) {
         _isPlaying = nowPlaying;
+        _lastActiveAudioMs = DateTime.now().millisecondsSinceEpoch;
         if (!nowPlaying && _queue.isNotEmpty) {
           unawaited(_persistQueueSnapshot());
         }
@@ -2537,7 +2546,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '5.8.0',
+        'version': '5.8.2',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),

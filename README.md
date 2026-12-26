@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="docs/koda_banner.png" alt="KODA Music v5.8.1" width="100%" />
+<img src="docs/koda_banner.png" alt="KODA Music v5.8.2" width="100%" />
 
 <br />
 <br />
 
-[![Version](https://img.shields.io/badge/version-v5.8.1-FFFFFF?style=for-the-badge&labelColor=0E0F12)](https://github.com/Problemat1k-cell/koda-native/releases/latest)
+[![Version](https://img.shields.io/badge/version-v5.8.2-FFFFFF?style=for-the-badge&labelColor=0E0F12)](https://github.com/Problemat1k-cell/koda-native/releases/latest)
 [![Flutter](https://img.shields.io/badge/Flutter-3.24+-02569B?style=for-the-badge&logo=flutter&logoColor=white&labelColor=0E0F12)](https://flutter.dev)
 [![iOS](https://img.shields.io/badge/iOS-.ipa-FFFFFF?style=for-the-badge&logo=apple&logoColor=white&labelColor=0E0F12)](https://github.com/Problemat1k-cell/koda-native/releases/latest)
 [![Android](https://img.shields.io/badge/Android-.apk-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=0E0F12)](https://github.com/Problemat1k-cell/koda-native/releases/latest)
@@ -135,11 +135,11 @@ koda-native/
 
 ### Через GitHub Actions (рекомендуется)
 1. Перейдите в **Actions → Build KODA Native → Run workflow**.
-2. Выберите `release_tag` (`v5.8.1`), `platform` (`all` / `ios` / `android` / `windows`) и `ios_runner` (`macos-15-intel`, `macos-15` или `macos-26`).
+2. Выберите `release_tag` (`v5.8.2`), `platform` (`all` / `ios` / `android` / `windows`) и `ios_runner` (`macos-15-intel`, `macos-15` или `macos-26`).
 3. После завершения готовые файлы автоматически появятся в **Releases**.
 
 ### Через Codemagic (альтернатива для iOS)
-В корне репозитория лежит готовый `codemagic.yaml` под `mac_mini_m2` — подключите репозиторий на `codemagic.io` и запустите workflow **KODA Native v5.8.1 iOS (.ipa)**.
+В корне репозитория лежит готовый `codemagic.yaml` под `mac_mini_m2` — подключите репозиторий на `codemagic.io` и запустите workflow **KODA Native v5.8.2 iOS (.ipa)**.
 
 ### Локальная сборка (Windows)
 ```powershell

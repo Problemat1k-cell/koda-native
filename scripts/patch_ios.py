@@ -105,16 +105,12 @@ if os.path.exists(appdel_path):
                 "import WidgetKit\n"
             ) + src
 
-        if "GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)" in src:
+        m_reg = re.search(r"GeneratedPluginRegistrant\.register\(with:\s*([^\)]+)\)", src)
+        if m_reg:
+            reg_arg = m_reg.group(1).strip()
             src = src.replace(
-                "GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)",
-                "GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)\n    KodaFxPlugin.register(with: engineBridge.pluginRegistry)\n    KodaSystemPlugin.register(with: engineBridge.pluginRegistry)",
-                1,
-            )
-        elif "GeneratedPluginRegistrant.register(with: self)" in src:
-            src = src.replace(
-                "GeneratedPluginRegistrant.register(with: self)",
-                "GeneratedPluginRegistrant.register(with: self)\n    KodaFxPlugin.register(with: self)\n    KodaSystemPlugin.register(with: self)",
+                m_reg.group(0),
+                f"{m_reg.group(0)}\n    KodaFxPlugin.register(with: {reg_arg})\n    KodaSystemPlugin.register(with: {reg_arg})",
                 1,
             )
 
@@ -811,26 +807,53 @@ final class KodaSystemPlugin {
 
   /// Native UIKit observers so returning from Dynamic Island (Home Screen, Lock Screen,
   /// another app, OR expanded Dynamic Island overlay) ALWAYS fires reliably on iOS 15–26!
+  private static var lastResumeDispatchedAt: Date = Date.distantPast
+
+  static func markBackgrounded() {
+    wasInBackground = true
+    resignedAt = Date()
+  }
+
+  static func markInactive() {
+    if resignedAt == nil { resignedAt = Date() }
+  }
+
+  static func handleBecameActive() {
+    let fromBg = wasInBackground
+    let elapsed = resignedAt.map { Date().timeIntervalSince($0) } ?? 0.0
+    wasInBackground = false
+    resignedAt = nil
+    guard fromBg || elapsed >= 0.08 else { return }
+    let now = Date()
+    guard now.timeIntervalSince(lastResumeDispatchedAt) >= 0.8 else { return }
+    lastResumeDispatchedAt = now
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+      channel?.invokeMethod("onSystemAction", arguments: "resume_from_island")
+    }
+  }
+
   private static func wireDynamicIslandLifecycleObservers() {
     guard !lifecycleWired else { return }
     lifecycleWired = true
     let nc = NotificationCenter.default
     nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-      wasInBackground = true
-      resignedAt = Date()
+      markBackgrounded()
     }
     nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-      if resignedAt == nil { resignedAt = Date() }
+      markInactive()
     }
     nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-      let fromBg = wasInBackground
-      let elapsed = resignedAt.map { Date().timeIntervalSince($0) } ?? 0.0
-      wasInBackground = false
-      resignedAt = nil
-      if fromBg || elapsed >= 0.12 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-          channel?.invokeMethod("onSystemAction", arguments: "resume_from_island")
-        }
+      handleBecameActive()
+    }
+    if #available(iOS 13.0, *) {
+      nc.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+        markBackgrounded()
+      }
+      nc.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { _ in
+        markInactive()
+      }
+      nc.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { _ in
+        handleBecameActive()
       }
     }
   }
@@ -1101,9 +1124,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>5.8.1</string>
+    <string>5.8.2</string>
     <key>CFBundleVersion</key>
-    <string>581</string>
+    <string>582</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

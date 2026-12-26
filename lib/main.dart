@@ -51,6 +51,8 @@ Future<void> main() async {
   runApp(KodaApp(store: store));
 }
 
+final GlobalKey<NavigatorState> kodaNavigatorKey = GlobalKey<NavigatorState>();
+
 class KodaApp extends StatefulWidget {
   final KodaStore store;
   const KodaApp({super.key, required this.store});
@@ -95,6 +97,7 @@ class _KodaAppState extends State<KodaApp> {
         );
 
         return MaterialApp(
+          navigatorKey: kodaNavigatorKey,
           title: 'KODA Music',
           scrollBehavior: const _KodaDesktopScrollBehavior(),
           debugShowCheckedModeBanner: false,
