@@ -8,11 +8,13 @@ import '../../../core/ui/koda_wave_ribbon.dart';
 
 class KodaOnboardingScreen extends StatefulWidget {
   final Future<String?> Function(String code) onLoginCode;
+  final Future<void> Function()? onLoginGoogle;
   final Future<void> Function(List<String> selectedArtists) onComplete;
 
   const KodaOnboardingScreen({
     super.key,
     required this.onLoginCode,
+    this.onLoginGoogle,
     required this.onComplete,
   });
 
@@ -165,7 +167,51 @@ class _KodaOnboardingScreenState extends State<KodaOnboardingScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          if (widget.onLoginGoogle != null) ...[
+            const SizedBox(height: 10),
+            KodaTapScale(
+              scale: 0.97,
+              onTap: () => widget.onLoginGoogle!.call(),
+              child: Container(
+                width: double.infinity,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: p.surface2,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: p.borderHi, width: 0.9),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 22,
+                      height: 22,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: p.text.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        'G',
+                        style: TextStyle(
+                          fontFamily: KodaType.display,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: p.text,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Text(
+                      'Войти через Google',
+                      style: KodaType.title(p.text, size: 15, weight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
           KodaTapScale(
             scale: 0.97,
             onTap: () => setState(() => _step = 1),

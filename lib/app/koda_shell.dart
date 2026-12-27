@@ -91,6 +91,13 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
       _lastSystemActionAt = DateTime.now();
     }
     final store = widget.store;
+    if (action.startsWith('auth_token:')) {
+      final tok = action.substring('auth_token:'.length).trim();
+      if (tok.isNotEmpty) {
+        unawaited(store.loginWithSessionToken(tok, providerLabel: 'Google'));
+      }
+      return;
+    }
     switch (action) {
       case 'wave':
         _setTab(0);
@@ -861,6 +868,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
               if (needsOnboarding)
                 KodaOnboardingScreen(
                   onLoginCode: store.loginWithCode,
+                  onLoginGoogle: store.startGoogleLogin,
                   onComplete: store.completeOnboarding,
                 )
               else ...[

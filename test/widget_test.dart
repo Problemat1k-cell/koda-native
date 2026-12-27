@@ -273,5 +273,35 @@ void main() {
     KodaGateway.configure(mode: 'off', customUrl: '', proxyCovers: false);
     expect(KodaGateway.useGateway, isFalse);
     expect(KodaGateway.kodaApiBase, KodaGateway.directVercelBase);
+
+    // Verify Google OAuth URL routes cleanly through KodaGateway
+    final api = KodaApiClient();
+    expect(api.googleAuthUrl, '${KodaGateway.directVercelBase}/api/auth/google?platform=native');
+    KodaGateway.configure(mode: 'builtin', customUrl: '', proxyCovers: true);
+    expect(api.googleAuthUrl, '${KodaGateway.defaultGateway}/koda-api/api/auth/google?platform=native');
+  });
+
+  test('Cloud stats payload inside taste_profile/settings JSON parses cleanly', () {
+    final raw = const KodaSettings(accentColorId: 'aqua', proxyMode: 'builtin').toJson();
+    raw['_kodaCloudState'] = {
+      'v': 1,
+      'history': [
+        {
+          'track': const KodaTrack(id: 'ym_1', title: 'Test', artist: 'LSP', duration: 180).toJson(),
+          'playedAtMs': 1700000000000,
+          'listenedSec': 140,
+          'completed': true,
+        }
+      ],
+      'disliked_artists': ['Bad Artist'],
+    };
+    final restored = KodaSettings.fromJson(raw);
+    expect(restored.accentColorId, 'aqua');
+    expect(restored.proxyMode, 'builtin');
+    final hList = (raw['_kodaCloudState'] as Map)['history'] as List;
+    final entry = KodaHistoryEntry.fromJson(Map<String, dynamic>.from(hList.first as Map));
+    expect(entry.track.title, 'Test');
+    expect(entry.listenedSec, 140);
+    expect(entry.completed, isTrue);
   });
 }

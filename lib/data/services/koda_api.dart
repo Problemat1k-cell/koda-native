@@ -7,6 +7,21 @@ import 'koda_gateway.dart';
 import 'koda_soundcloud_client.dart';
 import 'koda_youtube_client.dart';
 
+typedef KodaCloudLibraryData = ({
+  bool isAdmin,
+  KodaUserProfile? profile,
+  KodaSettings? settings,
+  Map<String, dynamic>? cloudState,
+  KodaArtistVerification artistVerification,
+  List<KodaArtistRelease> myReleases,
+  List<KodaArtistRelease> approvedReleases,
+  List<KodaTrack> likes,
+  List<KodaPlaylist> playlists,
+  List<KodaArtist> favoriteArtists,
+  List<KodaPlaylist> communityPlaylists,
+  List<KodaFriend> friends,
+});
+
 class KodaApiClient {
   String get baseUrl => KodaGateway.kodaApiBase;
   final http.Client _http = http.Client();
@@ -1387,19 +1402,9 @@ class KodaApiClient {
     }
   }
 
-  Future<({
-    bool isAdmin,
-    KodaUserProfile? profile,
-    KodaSettings? settings,
-    KodaArtistVerification artistVerification,
-    List<KodaArtistRelease> myReleases,
-    List<KodaArtistRelease> approvedReleases,
-    List<KodaTrack> likes,
-    List<KodaPlaylist> playlists,
-    List<KodaArtist> favoriteArtists,
-    List<KodaPlaylist> communityPlaylists,
-    List<KodaFriend> friends,
-  })?> fetchLibrary(String sessionToken) async {
+  String get googleAuthUrl => '$baseUrl/api/auth/google?platform=native';
+
+  Future<KodaCloudLibraryData?> fetchLibrary(String sessionToken) async {
     if (sessionToken.isEmpty) return null;
     try {
       final resp = await _http
@@ -1411,10 +1416,23 @@ class KodaApiClient {
 
       KodaUserProfile? prof;
       KodaSettings? sets;
+      Map<String, dynamic>? cloudState;
       if (data['profile'] is Map) {
         final pm = Map<String, dynamic>.from(data['profile'] as Map);
         prof = KodaUserProfile.fromJson(pm);
-        if (pm['settings'] is Map) sets = KodaSettings.fromJson(Map<String, dynamic>.from(pm['settings'] as Map));
+        if (pm['taste_profile'] is Map) {
+          final tp = Map<String, dynamic>.from(pm['taste_profile'] as Map);
+          if (tp['koda_cloud_state'] is Map) {
+            cloudState = Map<String, dynamic>.from(tp['koda_cloud_state'] as Map);
+          }
+        }
+        if (pm['settings'] is Map) {
+          final sm = Map<String, dynamic>.from(pm['settings'] as Map);
+          sets = KodaSettings.fromJson(sm);
+          if (cloudState == null && sm['_kodaCloudState'] is Map) {
+            cloudState = Map<String, dynamic>.from(sm['_kodaCloudState'] as Map);
+          }
+        }
       }
       final likes = <KodaTrack>[];
       if (data['likes'] is List) {
@@ -1464,6 +1482,7 @@ class KodaApiClient {
         isAdmin: data['is_admin'] == true,
         profile: prof,
         settings: sets,
+        cloudState: cloudState,
         artistVerification: av,
         myReleases: myRels,
         approvedReleases: appRels,
@@ -1478,23 +1497,41 @@ class KodaApiClient {
     }
   }
 
-  Future<void> _postLib(String token, String action, Map<String, dynamic>? payload) async {
-    if (token.isEmpty) return;
+  Future<bool> _postLib(String token, String action, Map<String, dynamic>? payload) async {
+    if (token.isEmpty) return false;
     try {
-      await _http
+      final resp = await _http
           .post(Uri.parse('$baseUrl/api/library'), headers: _headers(sessionToken: token), body: jsonEncode({'action': action, 'payload': payload}))
-          .timeout(const Duration(seconds: 10));
-    } catch (_) {}
+          .timeout(const Duration(seconds: 12));
+      return resp.statusCode >= 200 && resp.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
   }
 
-  Future<void> syncLike(String token, KodaTrack track, bool liked) =>
+  Future<bool> syncLike(String token, KodaTrack track, bool liked) =>
       _postLib(token, 'toggle_like', {'track_key': track.trackKey, 'track_data': track.toJson(), 'liked': liked});
-  Future<void> savePlaylist(String token, KodaPlaylist pl) => _postLib(token, 'save_playlist', pl.toJson());
-  Future<void> deletePlaylist(String token, String id) => _postLib(token, 'delete_playlist', {'id': id});
-  Future<void> saveFavoriteArtists(String token, List<KodaArtist> arts) =>
+  Future<bool> bulkAddLikes(String token, List<KodaTrack> tracks) => _postLib(
+        token,
+        'bulk_add_likes',
+        {
+          'tracks': tracks.map((t) => {...t.toJson(), 'track_key': t.trackKey}).toList(),
+        },
+      );
+  Future<bool> removeLikeByKey(String token, String trackKey) =>
+      _postLib(token, 'toggle_like', {'track_key': trackKey, 'liked': false});
+  Future<bool> savePlaylist(String token, KodaPlaylist pl) => _postLib(token, 'save_playlist', pl.toJson());
+  Future<bool> deletePlaylist(String token, String id) => _postLib(token, 'delete_playlist', {'id': id});
+  Future<bool> saveFavoriteArtists(String token, List<KodaArtist> arts) =>
       _postLib(token, 'save_favorite_artists', {'artists': arts.map((a) => a.toJson()).toList()});
-  Future<void> saveProfile(String token, KodaUserProfile p) => _postLib(token, 'save_profile', p.toJson());
-  Future<void> saveSettings(String token, KodaSettings s) => _postLib(token, 'save_settings', {'settings': s.toJson()});
+  Future<bool> saveProfile(String token, KodaUserProfile p) => _postLib(token, 'save_profile', p.toJson());
+  Future<bool> saveSettings(String token, KodaSettings s, {Map<String, dynamic>? cloudState}) {
+    final payload = <String, dynamic>{'settings': s.toJson()};
+    if (cloudState != null) {
+      payload['taste_profile'] = {'koda_cloud_state': cloudState};
+    }
+    return _postLib(token, 'save_settings', payload);
+  }
   Future<void> updateNowPlaying(String token, KodaTrack? track, {required bool isPlaying}) => _postLib(
         token,
         'update_now_playing',

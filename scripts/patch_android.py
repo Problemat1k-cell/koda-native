@@ -129,9 +129,22 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val act = intent?.getStringExtra("koda_action")
-            ?: intent?.data?.host
-            ?: return
+        val data = intent?.data
+        if (data != null && data.scheme?.lowercase() == "koda") {
+            val host = data.host?.lowercase() ?: ""
+            if (host == "auth") {
+                val token = data.getQueryParameter("token") ?: ""
+                if (token.isNotEmpty()) {
+                    dispatchWidgetOrShortcutAction("auth_token:$token")
+                    return
+                }
+            }
+            if (host.isNotEmpty()) {
+                dispatchWidgetOrShortcutAction(host)
+                return
+            }
+        }
+        val act = intent?.getStringExtra("koda_action") ?: return
         if (act.isNotEmpty()) {
             dispatchWidgetOrShortcutAction(act)
         }
@@ -1018,6 +1031,19 @@ if os.path.exists(groovy_path):
             count=1,
         )
     open(groovy_path, "w", encoding="utf-8").write(g)
+
+gp_path = "android/gradle.properties"
+if os.path.exists("android"):
+    gp = open(gp_path, "r", encoding="utf-8").read() if os.path.exists(gp_path) else "android.useAndroidX=true\n"
+    jvm_line = "org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G -Djava.net.preferIPv4Stack=true -Dorg.gradle.internal.http.connectionTimeout=120000 -Dorg.gradle.internal.http.socketTimeout=120000"
+    if re.search(r"^org\.gradle\.jvmargs=", gp, flags=re.M):
+        gp = re.sub(r"^org\.gradle\.jvmargs=.*$", jvm_line, gp, count=1, flags=re.M)
+    else:
+        gp = gp.rstrip() + "\n" + jvm_line + "\n"
+    if "systemProp.http.keepAlive=" not in gp:
+        gp = gp.rstrip() + "\nsystemProp.http.keepAlive=false\nsystemProp.https.keepAlive=false\n"
+    open(gp_path, "w", encoding="utf-8").write(gp)
+    print("Patched android/gradle.properties (IPv4 + 120s HTTP timeouts for reliable CI downloads)")
 
 for lb_path in [
     "android/app/src/main/res/drawable/launch_background.xml",

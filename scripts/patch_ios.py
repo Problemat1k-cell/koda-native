@@ -31,6 +31,8 @@ if os.path.exists(plist_path):
     pl["UIBackgroundModes"] = ["audio"]
     pl["UIUserInterfaceStyle"] = "Dark"
     pl["CADisableMinimumFrameDurationOnPhone"] = True
+    pl["NSSupportsLiveActivities"] = True
+    pl["NSSupportsLiveActivitiesFrequentUpdates"] = True
     # Opt IN to native iOS 26 Liquid Glass UI & rounded frosted-glass keyboard!
     pl.pop("UIDesignRequiresCompatibility", None)
     pl["UIStatusBarStyle"] = "UIStatusBarStyleLightContent"
@@ -103,6 +105,9 @@ if os.path.exists(appdel_path):
                 "import ObjectiveC.runtime\n"
                 "import os.lock\n"
                 "import WidgetKit\n"
+                "#if canImport(ActivityKit)\n"
+                "import ActivityKit\n"
+                "#endif\n"
             ) + src
 
         m_reg = re.search(r"GeneratedPluginRegistrant\.register\(with:\s*([^\)]+)\)", src)
@@ -785,6 +790,7 @@ final class KodaSystemPlugin {
           let artist = args["artist"] as? String ?? "KODA Music"
           let cover = args["cover"] as? String ?? ""
           let isPlaying = args["isPlaying"] as? Bool ?? false
+          let hasTrack = args["hasTrack"] as? Bool ?? (title != "Моя волна" && !title.isEmpty)
           let progress = args["progress"] as? Double ?? 0.0
           let recent = args["recent"] as? [[String: Any]] ?? []
           KodaSystemPlugin.saveWidgetState(
@@ -792,6 +798,7 @@ final class KodaSystemPlugin {
             artist: artist,
             cover: cover,
             isPlaying: isPlaying,
+            hasTrack: hasTrack,
             progress: progress,
             recent: recent
           )
@@ -868,6 +875,24 @@ final class KodaSystemPlugin {
     }
   }
 
+  @discardableResult
+  static func handleIncomingUrl(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "koda" else { return false }
+    let host = (url.host ?? "").lowercased()
+    if host == "auth",
+       let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+       let token = comps.queryItems?.first(where: { $0.name == "token" })?.value,
+       !token.isEmpty {
+      dispatch(action: "auth_token:\(token)")
+      return true
+    }
+    if !host.isEmpty {
+      dispatch(action: host)
+      return true
+    }
+    return false
+  }
+
   /// Dynamically discovers the active App Group container so widgets work BOTH in App Store/Xcode
   /// AND when sideloaded via ESign / AltStore (which may rewrite the bundle ID & group prefix)!
   private static func resolveActiveAppGroup() -> String {
@@ -905,6 +930,10 @@ final class KodaSystemPlugin {
 
   private static var lastCoverUrl: String = ""
   private static var lastRecentUrls: [String] = ["", "", "", ""]
+  private static var lastTitle: String = "Моя волна"
+  private static var lastArtist: String = "KODA Music"
+  private static var lastIsPlaying: Bool = false
+  private static var lastHasTrack: Bool = false
 
   private static func downloadAndCacheCover(
     urlStr: String,
@@ -939,14 +968,36 @@ final class KodaSystemPlugin {
     }.resume()
   }
 
+  private static func syncLiveActivity(coverUpdated: Bool) {
+    #if canImport(ActivityKit)
+    if #available(iOS 16.2, *) {
+      DispatchQueue.main.async {
+        KodaLiveActivityBridge.sync(
+          title: lastTitle,
+          artist: lastArtist,
+          isPlaying: lastIsPlaying,
+          hasTrack: lastHasTrack,
+          coverUpdated: coverUpdated
+        )
+      }
+    }
+    #endif
+  }
+
   static func saveWidgetState(
     title: String,
     artist: String,
     cover: String,
     isPlaying: Bool,
+    hasTrack: Bool,
     progress: Double,
     recent: [[String: Any]]
   ) {
+    lastTitle = title
+    lastArtist = artist
+    lastIsPlaying = isPlaying
+    lastHasTrack = hasTrack
+
     let gid = resolveActiveAppGroup()
     let ud = UserDefaults(suiteName: gid) ?? UserDefaults.standard
     ud.set(title, forKey: "koda_np_title")
@@ -971,10 +1022,12 @@ final class KodaSystemPlugin {
     ud.synchronize()
 
     WidgetCenter.shared.reloadAllTimelines()
+    syncLiveActivity(coverUpdated: false)
 
     if cover.hasPrefix("http"), cover != lastCoverUrl {
       downloadAndCacheCover(urlStr: cover, fileName: "koda_widget_cover.jpg", udKey: "koda_cover_data") {
         lastCoverUrl = cover
+        syncLiveActivity(coverUpdated: true)
       }
     }
   }
@@ -1007,16 +1060,59 @@ extension AppDelegate {
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
-    if url.scheme == "koda" {
-      let host = (url.host ?? "").lowercased()
-      if !host.isEmpty {
-        KodaSystemPlugin.dispatch(action: host)
-        return true
-      }
+    if KodaSystemPlugin.handleIncomingUrl(url) {
+      return true
     }
     return super.application(app, open: url, options: options)
   }
 }
+
+#if canImport(ActivityKit)
+@available(iOS 16.2, *)
+private enum KodaLiveActivityBridge {
+  private static var coverRev: Int = 1
+
+  static func sync(title: String, artist: String, isPlaying: Bool, hasTrack: Bool, coverUpdated: Bool) {
+    guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    if coverUpdated { coverRev &+= 1 }
+    let cleanTitle = title.isEmpty ? "Моя волна" : title
+    let cleanArtist = artist.isEmpty ? "KODA Music" : artist
+    let state = KodaNowPlayingAttributes.ContentState(
+      title: cleanTitle,
+      artist: cleanArtist,
+      isPlaying: isPlaying,
+      coverRevision: coverRev
+    )
+    let content = ActivityContent(state: state, staleDate: nil)
+    let existing = Activity<KodaNowPlayingAttributes>.activities
+
+    if !hasTrack {
+      for act in existing {
+        Task { await act.end(content, dismissalPolicy: .immediate) }
+      }
+      return
+    }
+
+    if let active = existing.first {
+      Task { await active.update(content) }
+      if existing.count > 1 {
+        for extra in existing.dropFirst() {
+          Task { await extra.end(content, dismissalPolicy: .immediate) }
+        }
+      }
+    } else if isPlaying {
+      let attrs = KodaNowPlayingAttributes(sessionId: "koda_now_playing")
+      do {
+        _ = try Activity<KodaNowPlayingAttributes>.request(
+          attributes: attrs,
+          content: content,
+          pushType: nil
+        )
+      } catch {}
+    }
+  }
+}
+#endif
 """
         if IOS_SDK_MAJOR is not None and IOS_SDK_MAJOR >= 26:
             tap_block = """    var tapOut: MTAudioProcessingTap?
@@ -1124,9 +1220,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>5.9.0</string>
+    <string>5.9.1</string>
     <key>CFBundleVersion</key>
-    <string>590</string>
+    <string>591</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>
@@ -1136,9 +1232,28 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 """
 
+LIVE_ACTIVITY_ATTRS_SWIFT = r"""import Foundation
+#if canImport(ActivityKit)
+import ActivityKit
+
+@available(iOS 16.1, *)
+struct KodaNowPlayingAttributes: ActivityAttributes {
+    public struct ContentState: Codable, Hashable {
+        var title: String
+        var artist: String
+        var isPlaying: Bool
+        var coverRevision: Int
+    }
+
+    var sessionId: String
+}
+#endif
+"""
+
 WIDGET_SWIFT = r"""import WidgetKit
 import SwiftUI
 import UIKit
+import ActivityKit
 
 private func kodaResolveWidgetAppGroup() -> String {
     let fm = FileManager.default
@@ -1197,6 +1312,12 @@ struct KodaWidgetProvider: TimelineProvider {
             return img
         }
         return nil
+    }
+
+    static func loadCoverOnly() -> UIImage? {
+        let gid = kodaResolveWidgetAppGroup()
+        let ud = UserDefaults(suiteName: gid) ?? UserDefaults.standard
+        return loadImage("koda_widget_cover.jpg", udKey: "koda_cover_data", groupId: gid, ud: ud)
     }
 
     private func loadEntry() -> KodaTrackEntry {
@@ -1590,6 +1711,131 @@ struct KodaPlayerWidget: Widget {
     }
 }
 
+// ==================== LIVE ACTIVITY: DYNAMIC ISLAND -> FULL PLAYER ====================
+struct KodaLiveActivityWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: KodaNowPlayingAttributes.self) { context in
+            let cover = KodaWidgetProvider.loadCoverOnly()
+            HStack(spacing: 12) {
+                KodaCoverTile(image: cover, size: 46, radius: 11)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.state.title)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text(context.state.artist)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                HStack(spacing: 14) {
+                    Link(destination: URL(string: "koda://widget_prev")!) {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.86))
+                    }
+                    Link(destination: URL(string: "koda://widget_toggle")!) {
+                        Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(.black)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white)
+                            .clipShape(Circle())
+                    }
+                    Link(destination: URL(string: "koda://widget_next")!) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.86))
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .activityBackgroundTint(Color(red: 0.085, green: 0.090, blue: 0.105).opacity(0.92))
+            .activitySystemActionForegroundColor(Color.white)
+            .widgetURL(URL(string: "koda://open_player"))
+        } dynamicIsland: { context in
+            let cover = KodaWidgetProvider.loadCoverOnly()
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    KodaCoverTile(image: cover, size: 50, radius: 11)
+                        .padding(.leading, 2)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        KodaBrandMark(size: 14)
+                        Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.88))
+                    }
+                    .padding(.top, 2)
+                    .padding(.trailing, 2)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(context.state.title)
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                            Text(context.state.artist)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(.white.opacity(0.68))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        HStack(spacing: 14) {
+                            Link(destination: URL(string: "koda://widget_prev")!) {
+                                Image(systemName: "backward.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.88))
+                            }
+                            Link(destination: URL(string: "koda://widget_toggle")!) {
+                                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(.black)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.white)
+                                    .clipShape(Circle())
+                            }
+                            Link(destination: URL(string: "koda://widget_next")!) {
+                                Image(systemName: "forward.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.88))
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            } compactLeading: {
+                if let img = cover {
+                    Image(uiImage: img)
+                        .resizable()
+                        .kodaFullColorCover()
+                        .scaledToFill()
+                        .frame(width: 22, height: 22)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                }
+            } compactTrailing: {
+                Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+            } minimal: {
+                Image(systemName: context.state.isPlaying ? "waveform" : "music.note")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+            }
+            .widgetURL(URL(string: "koda://open_player"))
+            .keylineTint(Color.white.opacity(0.35))
+        }
+    }
+}
+
 @main
 struct KodaWidgetBundle: WidgetBundle {
     var body: some Widget {
@@ -1597,6 +1843,7 @@ struct KodaWidgetBundle: WidgetBundle {
         KodaContinueWidget()
         KodaRecentWidget()
         KodaPlayerWidget()
+        KodaLiveActivityWidget()
     }
 }
 """
@@ -1614,9 +1861,11 @@ def setup_ios_widget_extension():
         f.write(ENTITLEMENTS_XML)
     with open("ios/KodaWidget/Info.plist", "w", encoding="utf-8") as f:
         f.write(WIDGET_INFO_PLIST)
+    with open("ios/KodaWidget/KodaLiveActivityAttributes.swift", "w", encoding="utf-8") as f:
+        f.write(LIVE_ACTIVITY_ATTRS_SWIFT)
     with open("ios/KodaWidget/KodaWidget.swift", "w", encoding="utf-8") as f:
         f.write(WIDGET_SWIFT)
-    print("Created ios/KodaWidget/* (SwiftUI WidgetKit Small/Medium/LockScreen + App Group entitlements)")
+    print("Created ios/KodaWidget/* (SwiftUI WidgetKit + ActivityKit Dynamic Island Live Activity)")
 
     # 3. Also patch SceneDelegate.swift if Flutter 3.47 generated UISceneDelegate!
     scene_path = "ios/Runner/SceneDelegate.swift"
@@ -1633,12 +1882,7 @@ extension SceneDelegate {
   ) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     for ctx in connectionOptions.urlContexts {
-      if ctx.url.scheme == "koda" {
-        let host = (ctx.url.host ?? "").lowercased()
-        if !host.isEmpty {
-          KodaSystemPlugin.dispatch(action: host)
-        }
-      }
+      _ = KodaSystemPlugin.handleIncomingUrl(ctx.url)
     }
     if let shortcut = connectionOptions.shortcutItem,
        let act = KodaSystemPlugin.mapShortcut(shortcut.type) {
@@ -1648,12 +1892,7 @@ extension SceneDelegate {
 
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     for ctx in URLContexts {
-      if ctx.url.scheme == "koda" {
-        let host = (ctx.url.host ?? "").lowercased()
-        if !host.isEmpty {
-          KodaSystemPlugin.dispatch(action: host)
-        }
-      }
+      _ = KodaSystemPlugin.handleIncomingUrl(ctx.url)
     }
     super.scene(scene, openURLContexts: URLContexts)
   }

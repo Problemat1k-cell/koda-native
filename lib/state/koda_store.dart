@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/theme/koda_theme.dart';
 import '../core/ui/koda_color_extractor.dart';
 import '../data/models/koda_models.dart';
@@ -37,6 +38,9 @@ class KodaStore extends ChangeNotifier {
   static const _kArtistPics = 'koda_v5_artist_pics';
   static const _kServedWaveKeys = 'koda_v5_served_wave_keys';
   static const _kStreamUrlCache = 'koda_v5_stream_url_cache';
+  static const _kPendingLikeKeys = 'koda_v5_pending_like_keys';
+  static const _kPendingUnlikeKeys = 'koda_v5_pending_unlike_keys';
+  static const _kSyncedAccountToken = 'koda_v5_synced_account_token';
 
   final KodaApiClient api;
   final KodaAudioEngine audio;
@@ -143,6 +147,12 @@ class KodaStore extends ChangeNotifier {
   Timer? _prefetchTimer;
   Timer? _autoCacheTimer;
   Timer? _nextPreCacheTimer;
+  Timer? _cloudStateBackupTimer;
+  bool _flushingLikes = false;
+  bool _cloudStateDirty = false;
+  final Set<String> _pendingLikeKeys = {};
+  final Set<String> _pendingUnlikeKeys = {};
+  String _syncedAccountToken = '';
   final Map<String, bool> _preferredUncensoredByTrack = {};
   String _lastNowPlayingSig = '';
   int _lastNowPlayingMs = 0;
@@ -244,7 +254,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 60000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '5.9.0';
+  static const String appVersion = '5.9.1';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -619,6 +629,13 @@ class KodaStore extends ChangeNotifier {
       _servedWaveKeys
         ..clear()
         ..addAll(served.take(350));
+      _pendingLikeKeys
+        ..clear()
+        ..addAll(prefs.getStringList(_kPendingLikeKeys) ?? const []);
+      _pendingUnlikeKeys
+        ..clear()
+        ..addAll(prefs.getStringList(_kPendingUnlikeKeys) ?? const []);
+      _syncedAccountToken = prefs.getString(_kSyncedAccountToken) ?? '';
       final suRaw = prefs.getString(_kStreamUrlCache);
       if (suRaw != null && suRaw.isNotEmpty) {
         final m = Map<String, dynamic>.from(jsonDecode(suRaw) as Map);
@@ -693,13 +710,20 @@ class KodaStore extends ChangeNotifier {
   Future<void> persistSnapshotNow() async {
     _lastQueueSaveSec = positionNotifier.value.inSeconds;
     await _persistQueueSnapshot();
+    if (_cloudStateDirty && _sessionToken.isNotEmpty) {
+      unawaited(_pushCloudStateNow());
+    }
   }
 
   Future<void> _persistLocalState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kToken, _sessionToken);
-      if (_profile != null) await prefs.setString(_kProfile, jsonEncode(_profile!.toJson()));
+      if (_profile != null) {
+        await prefs.setString(_kProfile, jsonEncode(_profile!.toJson()));
+      } else {
+        await prefs.remove(_kProfile);
+      }
       await prefs.setString(_kSettings, jsonEncode(_settings.toJson()));
       await prefs.setString(_kFxState, jsonEncode(_fx.toJson()));
       await prefs.setString(_kSavedFxProfiles, jsonEncode(_savedFxProfiles.map((e) => e.toJson()).toList()));
@@ -715,6 +739,9 @@ class KodaStore extends ChangeNotifier {
       await prefs.setString(_kLyricOffsets, jsonEncode(_lyricOffsetsMs));
       await prefs.setStringList(_kSearchHistory, _searchHistory.take(15).toList());
       await prefs.setStringList(_kServedWaveKeys, _servedWaveKeys.take(350).toList());
+      await prefs.setStringList(_kPendingLikeKeys, _pendingLikeKeys.take(500).toList());
+      await prefs.setStringList(_kPendingUnlikeKeys, _pendingUnlikeKeys.take(200).toList());
+      await prefs.setString(_kSyncedAccountToken, _syncedAccountToken);
       final permStreams = <String, Map<String, dynamic>>{};
       for (final e in _streamCache.entries) {
         if (e.value.permanent || e.value.url.contains('/audio/')) {
@@ -967,6 +994,7 @@ class KodaStore extends ChangeNotifier {
 
     notifyListeners();
     unawaited(_persistLocalState());
+    _scheduleCloudStateBackup();
     showToast('Вкус обновлён: ${weight.label}');
     // Immediately rebuild upcoming wave with new shade weights!
     unawaited(refreshWave(startPlayback: false, syncActiveWaveQueue: true));
@@ -991,6 +1019,7 @@ class KodaStore extends ChangeNotifier {
     }
     notifyListeners();
     await _persistLocalState();
+    _scheduleCloudStateBackup();
     showToast('Трек возвращён в рекомендации');
     unawaited(refreshWave(startPlayback: false, syncActiveWaveQueue: true));
   }
@@ -1776,6 +1805,7 @@ class KodaStore extends ChangeNotifier {
     );
     if (_history.length > 500) _history = _history.sublist(0, 500);
     unawaited(_persistLocalState());
+    _scheduleCloudStateBackup();
   }
 
   Future<void> _onTrackNaturallyCompleted() async {
@@ -1938,6 +1968,7 @@ class KodaStore extends ChangeNotifier {
 
     unawaited(_persistLocalState());
     unawaited(_persistQueueSnapshot());
+    _scheduleCloudStateBackup();
     notifyListeners();
 
     showToast(
@@ -2025,8 +2056,12 @@ class KodaStore extends ChangeNotifier {
     final existed = isLiked(track);
     if (existed) {
       _likes.removeWhere((t) => t.trackKey == track.trackKey);
+      _pendingLikeKeys.remove(track.trackKey);
+      if (_sessionToken.isNotEmpty) _pendingUnlikeKeys.add(track.trackKey);
     } else {
       _likes.insert(0, track);
+      _pendingUnlikeKeys.remove(track.trackKey);
+      _pendingLikeKeys.add(track.trackKey);
       if (_settings.autoDownloadLikes && !isOfflineSaved(track)) {
         unawaited(toggleOfflineDownload(track, silent: true));
       }
@@ -2042,7 +2077,15 @@ class KodaStore extends ChangeNotifier {
     }
     notifyListeners();
     unawaited(_persistLocalState());
-    unawaited(api.syncLike(_sessionToken, track, !existed));
+    if (_sessionToken.isNotEmpty) {
+      unawaited(api.syncLike(_sessionToken, track, !existed).then((ok) {
+        if (ok) {
+          _pendingLikeKeys.remove(track.trackKey);
+          _pendingUnlikeKeys.remove(track.trackKey);
+          unawaited(_persistLocalState());
+        }
+      }));
+    }
   }
 
   Future<void> toggleOfflineDownload(KodaTrack track, {bool silent = false}) async {
@@ -2226,11 +2269,19 @@ class KodaStore extends ChangeNotifier {
       for (final t in tracks.reversed) {
         if (seen.add(t.trackKey)) {
           _likes.insert(0, t);
+          _pendingUnlikeKeys.remove(t.trackKey);
+          _pendingLikeKeys.add(t.trackKey);
           added++;
-          unawaited(api.syncLike(_sessionToken, t, true));
         }
       }
-      showToast('Импортировано в любимое: $added');
+      notifyListeners();
+      await _persistLocalState();
+      if (_sessionToken.isNotEmpty && added > 0) {
+        showToast('Сохраняем $added треков в облако...');
+        unawaited(_flushPendingLikesToCloud(showDoneToast: true));
+      } else {
+        showToast('Импортировано в любимое: $added');
+      }
     } else {
       final pl = KodaPlaylist(
         id: 'pl_${DateTime.now().millisecondsSinceEpoch}',
@@ -2392,6 +2443,7 @@ class KodaStore extends ChangeNotifier {
     _skipArtistCounts.clear();
     notifyListeners();
     await _persistLocalState();
+    _scheduleCloudStateBackup();
     showToast('История и статистика очищены');
   }
 
@@ -2419,7 +2471,216 @@ class KodaStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ==================== AUTH, CLOUD SYNC, FRIENDS, ARTISTS & ADMIN ====================
+  // ==================== CLOUD BACKUP (STATS + DISLIKES + BATCHED LIKES) ====================
+  Map<String, dynamic> _compactTrack(KodaTrack t) => {
+        'id': t.id,
+        'title': t.title,
+        'artist': t.primaryArtist,
+        if (t.artists.length > 1) 'artists': t.artists,
+        if (t.cover.startsWith('http')) 'cover': t.cover,
+        if (t.duration > 0) 'duration': t.duration,
+        if (t.provider.isNotEmpty) 'provider': t.provider,
+        if (t.ymId != null && t.ymId!.isNotEmpty) 'ym_id': t.ymId,
+        if (t.scId != null && t.scId!.isNotEmpty) 'sc_id': t.scId,
+        if (t.ytId != null && t.ytId!.isNotEmpty) 'yt_id': t.ytId,
+      };
+
+  Map<String, dynamic> _buildCloudStatePayload() => {
+        'v': 1,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+        'history': _history.take(220).map((e) => {
+              'track': _compactTrack(e.track),
+              'playedAtMs': e.playedAtMs,
+              'listenedSec': e.listenedSec,
+              'completed': e.completed,
+            }).toList(),
+        'disliked_tracks': _dislikedTracks.take(100).map(_compactTrack).toList(),
+        'disliked_artists': _dislikedArtists.take(80).toList(),
+        'shade_weights': _shadeWeights.map((k, v) => MapEntry(k, v.id)),
+        'starter_artists': _starterArtists.take(30).toList(),
+      };
+
+  void _scheduleCloudStateBackup() {
+    if (_sessionToken.isEmpty) return;
+    _cloudStateDirty = true;
+    _cloudStateBackupTimer?.cancel();
+    _cloudStateBackupTimer = Timer(const Duration(seconds: 4), () {
+      unawaited(_pushCloudStateNow());
+    });
+  }
+
+  Future<void> _pushCloudStateNow() async {
+    if (_sessionToken.isEmpty) return;
+    _cloudStateBackupTimer?.cancel();
+    final ok = await api.saveSettings(_sessionToken, _settings, cloudState: _buildCloudStatePayload());
+    if (ok) _cloudStateDirty = false;
+  }
+
+  void _mergeCloudState(Map<String, dynamic> cs) {
+    bool localHadExtra = false;
+
+    // 1. Merge listening history (Statistics!) without duplicates
+    if (cs['history'] is List) {
+      final merged = <KodaHistoryEntry>[];
+      final seenBuckets = <String>{};
+      void addEntry(KodaHistoryEntry e) {
+        final bucket = '${e.track.trackKey}::${e.playedAtMs ~/ 5000}';
+        if (seenBuckets.add(bucket)) merged.add(e);
+      }
+      for (final raw in cs['history'] as List) {
+        if (raw is Map) {
+          addEntry(KodaHistoryEntry.fromJson(Map<String, dynamic>.from(raw)));
+        }
+      }
+      final cloudCount = merged.length;
+      for (final local in _history) {
+        addEntry(local);
+      }
+      if (merged.length > cloudCount) localHadExtra = true;
+      merged.sort((a, b) => b.playedAtMs.compareTo(a.playedAtMs));
+      _history = merged.take(500).toList();
+    }
+
+    // 2. Merge disliked tracks
+    if (cs['disliked_tracks'] is List) {
+      final seenDt = _dislikedTracks.map((t) => t.trackKey).toSet();
+      for (final raw in cs['disliked_tracks'] as List) {
+        if (raw is Map) {
+          final t = KodaTrack.fromJson(Map<String, dynamic>.from(raw));
+          if (seenDt.add(t.trackKey)) _dislikedTracks.add(t);
+        }
+      }
+      if (_dislikedTracks.length > 150) _dislikedTracks = _dislikedTracks.sublist(0, 150);
+    }
+
+    // 3. Merge disliked artists
+    if (cs['disliked_artists'] is List) {
+      final seenDa = _dislikedArtists.map((a) => a.trim().toLowerCase()).toSet();
+      for (final raw in cs['disliked_artists'] as List) {
+        final a = raw.toString().trim();
+        if (a.isNotEmpty && seenDa.add(a.toLowerCase())) _dislikedArtists.add(a);
+      }
+    }
+
+    // 4. Merge Taste Shades weights
+    if (cs['shade_weights'] is Map) {
+      final sw = Map<String, dynamic>.from(cs['shade_weights'] as Map);
+      sw.forEach((k, v) {
+        _shadeWeights.putIfAbsent(k, () => KodaTasteWeight.fromId(v?.toString()));
+      });
+    }
+
+    // 5. Merge starter artists
+    if (cs['starter_artists'] is List) {
+      final seenSa = _starterArtists.map((a) => a.toLowerCase()).toSet();
+      for (final raw in cs['starter_artists'] as List) {
+        final a = raw.toString().trim();
+        if (a.isNotEmpty && seenSa.add(a.toLowerCase())) _starterArtists.add(a);
+      }
+    }
+
+    if (localHadExtra) _scheduleCloudStateBackup();
+  }
+
+  Future<void> _flushPendingLikesToCloud({bool showDoneToast = false}) async {
+    if (_sessionToken.isEmpty || _flushingLikes) return;
+    if (_pendingLikeKeys.isEmpty && _pendingUnlikeKeys.isEmpty) return;
+    _flushingLikes = true;
+    int syncedCount = 0;
+    try {
+      final likeMap = <String, KodaTrack>{for (final t in _likes) t.trackKey: t};
+      final toAdd = _pendingLikeKeys.where(likeMap.containsKey).toList();
+      // Remove orphan pending keys no longer in _likes
+      _pendingLikeKeys.removeWhere((k) => !likeMap.containsKey(k));
+
+      // Use api/library.js native `bulk_add_likes` (150 tracks in 1 atomic POST -> <0.5s for full Yandex Music import!),
+      // with automatic per-track retry fallback if a bulk chunk ever fails.
+      for (int i = 0; i < toAdd.length; i += 150) {
+        if (_sessionToken.isEmpty) break;
+        final chunkKeys = toAdd.skip(i).take(150).toList();
+        final chunkTracks = chunkKeys.map((k) => likeMap[k]).whereType<KodaTrack>().toList();
+        if (chunkTracks.isEmpty) continue;
+
+        bool bulkOk = chunkTracks.length > 1 ? await api.bulkAddLikes(_sessionToken, chunkTracks) : false;
+        if (!bulkOk && chunkTracks.length > 1 && _sessionToken.isNotEmpty) {
+          await Future.delayed(const Duration(milliseconds: 350));
+          bulkOk = await api.bulkAddLikes(_sessionToken, chunkTracks);
+        }
+
+        if (bulkOk) {
+          for (final k in chunkKeys) {
+            _pendingLikeKeys.remove(k);
+          }
+          syncedCount += chunkTracks.length;
+        } else {
+          for (int j = 0; j < chunkKeys.length; j += 3) {
+            if (_sessionToken.isEmpty) break;
+            final mini = chunkKeys.skip(j).take(3).toList();
+            await Future.wait(mini.map((k) async {
+              final tr = likeMap[k];
+              if (tr == null) return;
+              final ok = await api.syncLike(_sessionToken, tr, true);
+              if (ok) {
+                _pendingLikeKeys.remove(k);
+                syncedCount++;
+              }
+            }));
+          }
+        }
+      }
+
+      final toRemove = _pendingUnlikeKeys.toList();
+      for (final k in toRemove) {
+        if (_sessionToken.isEmpty) break;
+        final ok = await api.removeLikeByKey(_sessionToken, k);
+        if (ok) _pendingUnlikeKeys.remove(k);
+      }
+
+      await _persistLocalState();
+      if (showDoneToast && syncedCount > 0) {
+        showToast('Сохранено в облако: $syncedCount');
+      }
+    } finally {
+      _flushingLikes = false;
+    }
+  }
+
+  // ==================== AUTH (TELEGRAM + GOOGLE), CLOUD SYNC, FRIENDS, ARTISTS & ADMIN ====================
+  Future<void> startGoogleLogin() async {
+    hapticLight();
+    final url = Uri.tryParse(api.googleAuthUrl);
+    if (url == null) return;
+    final ok = await launchUrl(url, mode: LaunchMode.externalApplication);
+    if (!ok) {
+      showToast('Не удалось открыть браузер для входа через Google');
+    }
+  }
+
+  Future<String?> loginWithSessionToken(String rawToken, {String providerLabel = 'Google'}) async {
+    final token = rawToken.trim();
+    if (token.length < 10) {
+      const msg = 'Недействительный токен авторизации';
+      showToast(msg);
+      return msg;
+    }
+    showToast('Подтверждаем вход через $providerLabel...');
+    final check = await api.fetchLibrary(token);
+    if (check == null) {
+      final msg = 'Не удалось подтвердить вход через $providerLabel';
+      showToast(msg);
+      return msg;
+    }
+
+    _sessionToken = token;
+    if (check.profile != null) _profile = check.profile;
+    _settings = _settings.copyWith(onboardingCompleted: true);
+    await _persistLocalState();
+    await syncCloudLibrary(prefetched: check);
+    unawaited(refreshWave(startPlayback: false));
+    showToast('Вход через $providerLabel выполнен');
+    return null;
+  }
+
   Future<String?> loginWithCode(String code) async {
     final res = await api.exchangeLoginCode(code);
     if (!res.ok || res.token == null) return res.error ?? 'Не удалось войти';
@@ -2433,22 +2694,76 @@ class KodaStore extends ChangeNotifier {
     return null;
   }
 
-  Future<void> syncCloudLibrary() async {
+  Future<void> syncCloudLibrary({KodaCloudLibraryData? prefetched}) async {
     if (_sessionToken.isEmpty) return;
-    final res = await api.fetchLibrary(_sessionToken);
+    final res = prefetched ?? await api.fetchLibrary(_sessionToken);
     if (res == null) return;
+
+    final bool firstLoginForAccount = _syncedAccountToken != _sessionToken;
     _isAdmin = res.isAdmin;
     if (res.profile != null) _profile = res.profile;
     _artistVerification = res.artistVerification;
     _myReleases = res.myReleases;
     _approvedReleases = res.approvedReleases;
-    if (res.likes.isNotEmpty || _likes.isEmpty) _likes = res.likes;
-    if (res.playlists.isNotEmpty || _playlists.isEmpty) _playlists = res.playlists;
-    if (res.favoriteArtists.isNotEmpty || _favoriteArtists.isEmpty) _favoriteArtists = res.favoriteArtists;
+
+    // 1. Non-destructive Likes merge: preserves pending/imported Yandex Music likes & uploads them to cloud!
+    final cloudLikes = List<KodaTrack>.from(res.likes);
+    final cloudLikeKeys = cloudLikes.map((t) => t.trackKey).toSet();
+    final localOnlyLikes = <KodaTrack>[];
+    for (final lt in _likes) {
+      if (cloudLikeKeys.contains(lt.trackKey)) {
+        _pendingLikeKeys.remove(lt.trackKey);
+      } else if (_pendingLikeKeys.contains(lt.trackKey) || firstLoginForAccount) {
+        localOnlyLikes.add(lt);
+        _pendingLikeKeys.add(lt.trackKey);
+      }
+    }
+    final filteredCloudLikes = cloudLikes.where((t) => !_pendingUnlikeKeys.contains(t.trackKey)).toList();
+    if (filteredCloudLikes.isNotEmpty || localOnlyLikes.isNotEmpty || _likes.isEmpty) {
+      _likes = [...localOnlyLikes, ...filteredCloudLikes];
+    }
+
+    // 2. Non-destructive Playlists merge (preserves guest-imported playlists too!)
+    final cloudPls = List<KodaPlaylist>.from(res.playlists);
+    final cloudPlIds = cloudPls.map((p) => p.id).toSet();
+    final localOnlyPls = firstLoginForAccount
+        ? _playlists.where((p) => !cloudPlIds.contains(p.id)).toList()
+        : const <KodaPlaylist>[];
+    if (cloudPls.isNotEmpty || localOnlyPls.isNotEmpty || _playlists.isEmpty) {
+      _playlists = [...localOnlyPls, ...cloudPls];
+    }
+    for (final pl in localOnlyPls) {
+      unawaited(api.savePlaylist(_sessionToken, pl));
+    }
+
+    // 3. Favorite artists merge
+    final cloudArts = List<KodaArtist>.from(res.favoriteArtists);
+    if (firstLoginForAccount && _favoriteArtists.isNotEmpty) {
+      final seenA = cloudArts.map((a) => a.name.toLowerCase()).toSet();
+      final extraArts = _favoriteArtists.where((a) => seenA.add(a.name.toLowerCase())).toList();
+      _favoriteArtists = [...extraArts, ...cloudArts];
+      if (extraArts.isNotEmpty) unawaited(api.saveFavoriteArtists(_sessionToken, _favoriteArtists));
+    } else if (cloudArts.isNotEmpty || _favoriteArtists.isEmpty) {
+      _favoriteArtists = cloudArts;
+    }
+
     if (res.communityPlaylists.isNotEmpty) _communityPlaylists = res.communityPlaylists;
     _friends = res.friends;
+
+    // 4. Restore & merge Statistics (_history), Dislikes & Taste Shades from cloud backup!
+    if (res.cloudState != null) {
+      _mergeCloudState(res.cloudState!);
+    } else if (_history.isNotEmpty || _dislikedTracks.isNotEmpty || _dislikedArtists.isNotEmpty) {
+      _scheduleCloudStateBackup();
+    }
+
+    _syncedAccountToken = _sessionToken;
     notifyListeners();
     await _persistLocalState();
+    unawaited(_syncNativeWidget());
+    if (_pendingLikeKeys.isNotEmpty || _pendingUnlikeKeys.isNotEmpty) {
+      unawaited(_flushPendingLikesToCloud());
+    }
   }
 
   Future<void> updateSettings(KodaSettings next) async {
@@ -2472,7 +2787,7 @@ class KodaStore extends ChangeNotifier {
     _waveConfig = _waveConfig.copyWith(source: KodaWaveSource.fromId(next.waveSource));
     notifyListeners();
     unawaited(_persistLocalState());
-    unawaited(api.saveSettings(_sessionToken, next));
+    unawaited(api.saveSettings(_sessionToken, next, cloudState: _buildCloudStatePayload()));
     if (next.offlineLimitGb > 0) unawaited(offline.enforceLimit(next.offlineLimitGb));
   }
 
@@ -2568,6 +2883,7 @@ class KodaStore extends ChangeNotifier {
         'artist': cur?.artistsDisplay ?? 'KODA Music',
         'cover': KodaGateway.rewriteCoverUrl(cur?.cover ?? ''),
         'isPlaying': _isPlaying,
+        'hasTrack': cur != null,
         'progress': prog,
         'recent': recentPayload,
       });
@@ -2646,7 +2962,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '5.9.0',
+        'version': '5.9.1',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),
@@ -2692,6 +3008,7 @@ class KodaStore extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    _cloudStateBackupTimer?.cancel();
     _sessionToken = '';
     _profile = null;
     _isAdmin = false;
@@ -2709,6 +3026,10 @@ class KodaStore extends ChangeNotifier {
     _skipArtistCounts.clear();
     _servedWaveKeys.clear();
     _servedWaveTaKeys.clear();
+    _pendingLikeKeys.clear();
+    _pendingUnlikeKeys.clear();
+    _syncedAccountToken = '';
+    _cloudStateDirty = false;
     _waveTracks = [];
     await _persistLocalState();
     notifyListeners();

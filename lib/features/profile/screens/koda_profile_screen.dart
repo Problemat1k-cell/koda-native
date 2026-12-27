@@ -421,13 +421,62 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Вход по KODA ID (Telegram)', style: KodaType.section(p.text).copyWith(fontSize: 19)),
+                  Text('Вход в KODA ID', style: KodaType.section(p.text).copyWith(fontSize: 19)),
                   const SizedBox(height: 8),
                   Text(
-                    '1. Откройте @koda_music_app_bot\n2. Отправьте команду /login\n3. Введите 6-значный код — лайки, плейлисты, друзья и ваш профиль сразу синхронизируются.',
+                    'Войдите через Google или Telegram — лайки, импорт с Яндекс Музыки, статистика прослушиваний, плейлисты и друзья сохраняются в облаке и не пропадут после переустановки.',
                     style: KodaType.body(p.text2, size: 13.5),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+                  KodaTapScale(
+                    scale: 0.97,
+                    onTap: () => widget.store.startGoogleLogin(),
+                    child: Container(
+                      width: double.infinity,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 22,
+                            height: 22,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: p.onAccent.withValues(alpha: 0.16),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              'G',
+                              style: TextStyle(
+                                fontFamily: KodaType.display,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: p.onAccent,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Text('Войти через Google', style: KodaType.title(p.onAccent, size: 14.5, weight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(child: Divider(color: p.border, height: 1)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text('или через Telegram', style: KodaType.caption(p.text3, size: 11.5)),
+                      ),
+                      Expanded(child: Divider(color: p.border, height: 1)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   KodaTapScale(
                     scale: 0.97,
                     onTap: () => launchUrl(Uri.parse('https://t.me/koda_music_app_bot'), mode: LaunchMode.externalApplication),
