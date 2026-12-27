@@ -300,7 +300,7 @@ class _KodaChartsCarouselState extends State<KodaChartsCarousel> {
                             height: 46,
                             color: p.surface2,
                             child: pic.startsWith('http')
-                                ? CachedNetworkImage(imageUrl: pic, httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 140)
+                                ? CachedNetworkImage(imageUrl: kodaResolveImageUrl(pic), httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 140)
                                 : Center(child: Text(a.name.substring(0, 1).toUpperCase(), style: KodaType.title(p.text2))),
                           ),
                         ),

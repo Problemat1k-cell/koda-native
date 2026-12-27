@@ -1,7 +1,7 @@
 name: koda_native
-description: KODA Music v5.8 — Wave 4.1, Smart Stream Fallback, Dotify 120fps Lyrics & Auto-Cache
+description: KODA Music v5.9 — Zero-VPN RF Gateway, Spotify-Speed Pre-Cache & Dotify 120fps Lyrics
 publish_to: 'none'
-version: 5.8.2+582
+version: 5.9.0+590
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

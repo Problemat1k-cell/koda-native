@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/koda_models.dart';
+import 'koda_gateway.dart';
 
 /// Direct YouTube Music / YouTube Client via resilient Piped / Invidious public JSON nodes.
 /// Supports YouTube Music song search, related tracks (`/streams/{id}` -> `relatedStreams`),
@@ -23,12 +24,24 @@ class KodaYouTubeClient {
   KodaYouTubeClient(this._http);
 
   Future<dynamic> _getJson(String path, Map<String, String> query) async {
+    final gwPiped = KodaGateway.pipedGatewayBase;
+    if (gwPiped != null) {
+      final uri = Uri.parse('$gwPiped$path').replace(queryParameters: query.isEmpty ? null : query);
+      try {
+        final resp = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 5));
+        if (resp.statusCode == 200) {
+          return jsonDecode(utf8.decode(resp.bodyBytes));
+        }
+      } catch (_) {}
+    }
+
+    final fallbackTimeout = gwPiped != null ? const Duration(milliseconds: 2800) : const Duration(seconds: 5);
     for (int offset = 0; offset < _pipedNodes.length; offset++) {
       final idx = (_activeNodeIdx + offset) % _pipedNodes.length;
       final base = _pipedNodes[idx];
       final uri = Uri.parse('$base$path').replace(queryParameters: query.isEmpty ? null : query);
       try {
-        final resp = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 5));
+        final resp = await _http.get(uri, headers: _headers).timeout(fallbackTimeout);
         if (resp.statusCode == 200) {
           _activeNodeIdx = idx;
           return jsonDecode(utf8.decode(resp.bodyBytes));

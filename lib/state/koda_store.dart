@@ -10,6 +10,7 @@ import '../core/theme/koda_theme.dart';
 import '../core/ui/koda_color_extractor.dart';
 import '../data/models/koda_models.dart';
 import '../data/services/koda_api.dart';
+import '../data/services/koda_gateway.dart';
 import '../data/services/koda_audio_engine.dart';
 import '../data/services/koda_offline.dart';
 import '../data/wave/wave_engine_v3.dart';
@@ -35,6 +36,7 @@ class KodaStore extends ChangeNotifier {
   static const _kCoverCache = 'koda_v5_cover_cache';
   static const _kArtistPics = 'koda_v5_artist_pics';
   static const _kServedWaveKeys = 'koda_v5_served_wave_keys';
+  static const _kStreamUrlCache = 'koda_v5_stream_url_cache';
 
   final KodaApiClient api;
   final KodaAudioEngine audio;
@@ -140,6 +142,7 @@ class KodaStore extends ChangeNotifier {
   Timer? _stallWatchdogTimer;
   Timer? _prefetchTimer;
   Timer? _autoCacheTimer;
+  Timer? _nextPreCacheTimer;
   final Map<String, bool> _preferredUncensoredByTrack = {};
   String _lastNowPlayingSig = '';
   int _lastNowPlayingMs = 0;
@@ -241,7 +244,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 60000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '5.8.2';
+  static const String appVersion = '5.9.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -454,6 +457,12 @@ class KodaStore extends ChangeNotifier {
   Future<void> init() async {
     await offline.init();
     await _loadLocalState();
+    KodaGateway.configure(
+      mode: _settings.proxyMode,
+      customUrl: _settings.customProxyUrl,
+      proxyCovers: _settings.proxyCovers,
+    );
+    await api.verifyGatewayOnBoot();
     audio.audioFocusMode = _settings.audioFocusMode;
     api.soundcloud.setOverrideClientId(_settings.scClientIdOverride);
     _waveConfig = _waveConfig.copyWith(source: KodaWaveSource.fromId(_settings.waveSource));
@@ -610,6 +619,21 @@ class KodaStore extends ChangeNotifier {
       _servedWaveKeys
         ..clear()
         ..addAll(served.take(350));
+      final suRaw = prefs.getString(_kStreamUrlCache);
+      if (suRaw != null && suRaw.isNotEmpty) {
+        final m = Map<String, dynamic>.from(jsonDecode(suRaw) as Map);
+        m.forEach((k, v) {
+          if (v is Map && (v['url'] ?? '').toString().startsWith('http')) {
+            _streamCache[k] = KodaStreamInfo(
+              url: v['url'].toString(),
+              permanent: true,
+              duration: (v['duration'] is num) ? (v['duration'] as num).round() : 0,
+              source: (v['source'] ?? 'disk_cache').toString(),
+              uncensored: k.endsWith('::u'),
+            );
+          }
+        });
+      }
 
       final covRaw = prefs.getString(_kCoverCache);
       if (covRaw != null && covRaw.isNotEmpty) {
@@ -691,6 +715,20 @@ class KodaStore extends ChangeNotifier {
       await prefs.setString(_kLyricOffsets, jsonEncode(_lyricOffsetsMs));
       await prefs.setStringList(_kSearchHistory, _searchHistory.take(15).toList());
       await prefs.setStringList(_kServedWaveKeys, _servedWaveKeys.take(350).toList());
+      final permStreams = <String, Map<String, dynamic>>{};
+      for (final e in _streamCache.entries) {
+        if (e.value.permanent || e.value.url.contains('/audio/')) {
+          permStreams[e.key] = {
+            'url': e.value.url,
+            'duration': e.value.duration,
+            'source': e.value.source,
+          };
+          if (permStreams.length >= 400) break;
+        }
+      }
+      if (permStreams.isNotEmpty) {
+        await prefs.setString(_kStreamUrlCache, jsonEncode(permStreams));
+      }
       if (_artistPics.isNotEmpty) await prefs.setString(_kArtistPics, jsonEncode(_artistPics));
       final covExp = KodaApiClient.exportCoverCache();
       if (covExp.isNotEmpty) {
@@ -1413,6 +1451,7 @@ class KodaStore extends ChangeNotifier {
     _stallWatchdogTimer?.cancel();
     _prefetchTimer?.cancel();
     _autoCacheTimer?.cancel();
+    _nextPreCacheTimer?.cancel();
     _hasRestoredPosition = false;
     _loadingTrack = true;
     _currentTrackUncensored = uncensoredOverride ?? _preferredUncensoredByTrack[track.trackKey] ?? _settings.uncensoredMode;
@@ -1427,6 +1466,7 @@ class KodaStore extends ChangeNotifier {
     notifyListeners();
 
     String? resolvedStreamUrl;
+    bool usedCachedUrl = false;
 
     try {
       final localPath = offline.localFilePath(track.trackKey);
@@ -1441,6 +1481,7 @@ class KodaStore extends ChangeNotifier {
       } else {
         final cacheKey = '${track.trackKey}::${_currentTrackUncensored ? 'u' : 'c'}';
         KodaStreamInfo? info = forceRefresh ? null : _streamCache[cacheKey];
+        usedCachedUrl = info != null;
         info ??= await api.resolveStream(
           track,
           uncensored: _currentTrackUncensored,
@@ -1475,14 +1516,25 @@ class KodaStore extends ChangeNotifier {
           showToast('Не удалось загрузить поток трека');
           return;
         }
-        _streamCache['${track.trackKey}::${_currentTrackUncensored ? 'u' : 'c'}'] = info;
-        resolvedStreamUrl = info.url;
-        if (info.duration > 0 && track.duration <= 0) {
-          _queue[_queueIndex] = track.copyWith(duration: info.duration);
+        final finalStreamUrl = KodaGateway.rewriteStreamUrl(info.url);
+        final finalInfo = KodaStreamInfo(
+          url: finalStreamUrl,
+          permanent: info.permanent || finalStreamUrl.contains('/audio/'),
+          duration: info.duration,
+          source: info.source,
+          uncensored: info.uncensored,
+        );
+        final activeKey = '${track.trackKey}::${_currentTrackUncensored ? 'u' : 'c'}';
+        final wasNewPerm = finalInfo.permanent && !_streamCache.containsKey(activeKey);
+        _streamCache[activeKey] = finalInfo;
+        if (wasNewPerm) unawaited(_persistLocalState());
+        resolvedStreamUrl = finalStreamUrl;
+        if (finalInfo.duration > 0 && track.duration <= 0) {
+          _queue[_queueIndex] = track.copyWith(duration: finalInfo.duration);
         }
         await audio.loadAndPlay(
           track: _queue[_queueIndex],
-          streamUrl: info.url,
+          streamUrl: finalStreamUrl,
           autoPlay: autoPlay,
           crossfadeSec: _settings.crossfadeSec,
           startPosition: startAt,
@@ -1528,6 +1580,22 @@ class KodaStore extends ChangeNotifier {
       notifyListeners();
     } catch (_) {
       if (seq != _playSeq) return;
+      final staleKey = '${track.trackKey}::${_currentTrackUncensored ? 'u' : 'c'}';
+      final removed = _streamCache.remove(staleKey);
+      if (removed != null && removed.permanent) {
+        unawaited(_persistLocalState());
+      }
+      // If a persisted cached URL went stale (e.g. VPS pruned old file), silently refresh same mode first!
+      if (usedCachedUrl && !forceRefresh && !isAutoFallback) {
+        await _startCurrentTrack(
+          autoPlay: autoPlay,
+          forceRefresh: true,
+          startAt: startAt,
+          uncensoredOverride: uncensoredOverride,
+          isAutoFallback: false,
+        );
+        return;
+      }
       if (!isAutoFallback && uncensoredOverride == null) {
         final altMode = !_currentTrackUncensored;
         _preferredUncensoredByTrack[track.trackKey] = altMode;
@@ -1602,20 +1670,40 @@ class KodaStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _prewarmTrack(KodaTrack track) async {
-    if (isOfflineSaved(track)) return;
+  Future<KodaStreamInfo?> _prewarmTrack(KodaTrack track) async {
+    if (isOfflineSaved(track)) return null;
     final mode = _preferredUncensoredByTrack[track.trackKey] ?? _settings.uncensoredMode;
     final key = '${track.trackKey}::${mode ? 'u' : 'c'}';
-    if (_streamCache.containsKey(key)) return;
+    final cached = _streamCache[key];
+    if (cached != null) return cached;
     final info = await api.resolveStream(track, uncensored: mode, quality: _settings.audioQuality);
-    if (info != null) _streamCache[key] = info;
+    if (info != null) {
+      _streamCache[key] = info;
+      if (info.permanent || info.url.contains('/audio/')) {
+        unawaited(_persistLocalState());
+      }
+    }
+    return info;
   }
 
+  /// Spotify-style Instant Next: resolves next track URL at 1.2s, and silently pre-caches its audio file
+  /// to local disk at 3.2s so tapping Next or auto-advancing starts in ~50ms with zero buffering!
   void _schedulePrefetchNextTrack(int seq) {
     _prefetchTimer?.cancel();
-    _prefetchTimer = Timer(const Duration(milliseconds: 2200), () {
+    _nextPreCacheTimer?.cancel();
+    _prefetchTimer = Timer(const Duration(milliseconds: 1200), () async {
       if (seq != _playSeq) return;
-      unawaited(_prefetchNextTrack());
+      if (_queueIndex + 1 >= _queue.length) return;
+      final nextTr = _queue[_queueIndex + 1];
+      final info = await _prewarmTrack(nextTr);
+      if (seq != _playSeq || info == null || !_settings.autoDownloadOnPlay || isOfflineSaved(nextTr)) return;
+      final preUrl = info.url;
+      _nextPreCacheTimer = Timer(const Duration(seconds: 2), () {
+        if (seq != _playSeq) return;
+        if (!isOfflineSaved(nextTr)) {
+          unawaited(_autoCacheTrackWithUrl(nextTr, preUrl));
+        }
+      });
     });
   }
 
@@ -2364,8 +2452,20 @@ class KodaStore extends ChangeNotifier {
   }
 
   Future<void> updateSettings(KodaSettings next) async {
+    final proxyChanged = _settings.proxyMode != next.proxyMode ||
+        _settings.customProxyUrl != next.customProxyUrl ||
+        _settings.proxyCovers != next.proxyCovers;
     _settings = next;
     _currentTrackUncensored = next.uncensoredMode;
+    KodaGateway.configure(
+      mode: next.proxyMode,
+      customUrl: next.customProxyUrl,
+      proxyCovers: next.proxyCovers,
+    );
+    if (proxyChanged) {
+      api.soundcloud.resetFailureCooldown();
+      _streamCache.removeWhere((_, v) => !v.permanent);
+    }
     _bumpThemeIfChanged();
     audio.audioFocusMode = next.audioFocusMode;
     api.soundcloud.setOverrideClientId(next.scClientIdOverride);
@@ -2447,7 +2547,7 @@ class KodaStore extends ChangeNotifier {
       recentPayload.add({
         'title': t.title,
         'artist': t.artistsDisplay,
-        'cover': t.cover,
+        'cover': KodaGateway.rewriteCoverUrl(t.cover),
       });
     }
     if (recentPayload.length < 4) {
@@ -2466,7 +2566,7 @@ class KodaStore extends ChangeNotifier {
       await _systemChannel.invokeMethod<void>('updateWidget', {
         'title': cur?.title ?? 'Моя волна',
         'artist': cur?.artistsDisplay ?? 'KODA Music',
-        'cover': cur?.cover ?? '',
+        'cover': KodaGateway.rewriteCoverUrl(cur?.cover ?? ''),
         'isPlaying': _isPlaying,
         'progress': prog,
         'recent': recentPayload,
@@ -2546,7 +2646,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '5.8.2',
+        'version': '5.9.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),

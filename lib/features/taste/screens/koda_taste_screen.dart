@@ -128,7 +128,7 @@ class KodaTasteScreen extends StatelessWidget {
                                   height: 44,
                                   color: p.surface2,
                                   child: sh.sampleCover.startsWith('http')
-                                      ? CachedNetworkImage(imageUrl: sh.sampleCover, httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 120)
+                                      ? CachedNetworkImage(imageUrl: kodaResolveImageUrl(sh.sampleCover), httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 120)
                                       : Center(child: KodaVectorIcon(KodaIcon.wave, size: 19, color: p.lime)),
                                 ),
                               ),

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../models/koda_models.dart';
+import 'koda_gateway.dart';
 
 class KodaOfflineEntry {
   final String trackKey;
@@ -154,7 +155,8 @@ class KodaOfflineService {
 
     _inFlight.add(track.trackKey);
     try {
-      final resp = await http.get(Uri.parse(audioUrl)).timeout(const Duration(seconds: 32));
+      final fetchUrl = KodaGateway.rewriteStreamUrl(audioUrl);
+      final resp = await http.get(Uri.parse(fetchUrl)).timeout(const Duration(seconds: 32));
       if (resp.statusCode != 200 || resp.bodyBytes.length < 16000) return false;
       final safeName = track.trackKey.replaceAll(RegExp(r'[^a-zA-Z0-9а-яА-ЯёЁ_]'), '_');
       final lowerUrl = audioUrl.toLowerCase();

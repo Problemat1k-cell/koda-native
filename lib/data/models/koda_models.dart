@@ -1541,9 +1541,9 @@ class KodaSettings {
     this.visibilityFriends = 'all',
     this.privateSession = false,
     this.allowListenTogether = true,
-    this.proxyMode = 'off',
+    this.proxyMode = 'builtin',
     this.customProxyUrl = '',
-    this.proxyCovers = false,
+    this.proxyCovers = true,
     this.scClientIdOverride = '',
   });
 
@@ -1829,9 +1829,13 @@ class KodaSettings {
         visibilityFriends: (j['visibilityFriends'] ?? 'all').toString(),
         privateSession: j['privateSession'] == true,
         allowListenTogether: j['allowListenTogether'] != false,
-        proxyMode: (j['proxyMode'] ?? 'off').toString(),
+        proxyMode: (j['proxyMigratedV59'] != true && (j['proxyMode'] == null || j['proxyMode'] == 'off'))
+            ? 'builtin'
+            : (j['proxyMode'] ?? 'builtin').toString(),
         customProxyUrl: (j['customProxyUrl'] ?? '').toString(),
-        proxyCovers: j['proxyCovers'] == true,
+        proxyCovers: (j['proxyMigratedV59'] != true && (j['proxyMode'] == null || j['proxyMode'] == 'off'))
+            ? true
+            : j['proxyCovers'] != false,
         scClientIdOverride: (j['scClientIdOverride'] ?? '').toString(),
       );
 
@@ -1919,6 +1923,7 @@ class KodaSettings {
         'proxyMode': proxyMode,
         'customProxyUrl': customProxyUrl,
         'proxyCovers': proxyCovers,
+        'proxyMigratedV59': true,
         'scClientIdOverride': scClientIdOverride,
       };
 }

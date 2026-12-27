@@ -3,11 +3,12 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import '../models/koda_models.dart';
 import '../wave/wave_engine_v3.dart';
+import 'koda_gateway.dart';
 import 'koda_soundcloud_client.dart';
 import 'koda_youtube_client.dart';
 
 class KodaApiClient {
-  static const String baseUrl = 'https://koda-app-otv7.vercel.app';
+  String get baseUrl => KodaGateway.kodaApiBase;
   final http.Client _http = http.Client();
   late final KodaSoundCloudClient soundcloud = KodaSoundCloudClient(_http);
   late final KodaYouTubeClient youtube = KodaYouTubeClient(_http);
@@ -42,6 +43,61 @@ class KodaApiClient {
     } catch (_) {}
   }
 
+  /// Fast startup probe: if VPS replies HTTP 404 to /koda-health (old Caddyfile without gateway routes),
+  /// smoothly fall back to direct Vercel for this session so nothing ever breaks!
+  Future<void> verifyGatewayOnBoot() async {
+    final gw = KodaGateway.configuredGateway;
+    if (gw == null) return;
+    try {
+      final r = await _http.get(Uri.parse('$gw/koda-health')).timeout(const Duration(milliseconds: 2400));
+      if (r.statusCode == 200 && r.body.contains('KODA OK')) {
+        KodaGateway.setBootFallbackDirect(false);
+      } else if (r.statusCode == 404) {
+        KodaGateway.setBootFallbackDirect(true);
+      }
+    } catch (_) {
+      // Keep gateway active on transient timeout so RF users don't lose Zero-VPN mode
+    }
+  }
+
+  /// Live diagnostic check for Settings -> Прокси (verifies real KODA OK gateway response & ping in ms).
+  Future<({bool ok, int latencyMs, String endpoint, String detail})> checkGatewayHealth() async {
+    final sw = Stopwatch()..start();
+    final gw = KodaGateway.configuredGateway;
+    final target = KodaGateway.healthUrl;
+    try {
+      final r = await _http.get(Uri.parse(target)).timeout(const Duration(seconds: 6));
+      sw.stop();
+      if (gw != null) {
+        if (r.statusCode == 200 && r.body.contains('KODA OK')) {
+          KodaGateway.setBootFallbackDirect(false);
+          return (ok: true, latencyMs: sw.elapsedMilliseconds, endpoint: gw, detail: 'Работает без VPN · ${sw.elapsedMilliseconds} мс');
+        }
+        if (r.statusCode == 404) {
+          KodaGateway.setBootFallbackDirect(true);
+          return (ok: false, latencyMs: sw.elapsedMilliseconds, endpoint: gw, detail: 'Обновите Caddyfile на VPS (код 404)');
+        }
+        return (ok: false, latencyMs: sw.elapsedMilliseconds, endpoint: gw, detail: 'Ответ сервера: HTTP ${r.statusCode}');
+      } else {
+        final ok = r.statusCode >= 200 && r.statusCode < 400;
+        return (
+          ok: ok,
+          latencyMs: sw.elapsedMilliseconds,
+          endpoint: 'Прямое',
+          detail: ok ? 'Прямой доступ · ${sw.elapsedMilliseconds} мс' : 'Нет доступа (HTTP ${r.statusCode})',
+        );
+      }
+    } catch (_) {
+      sw.stop();
+    }
+    return (
+      ok: false,
+      latencyMs: sw.elapsedMilliseconds,
+      endpoint: gw ?? 'Прямое',
+      detail: 'Нет ответа (${sw.elapsedMilliseconds} мс) — проверьте сеть или Caddy',
+    );
+  }
+
   // ==================== STREAM RESOLVER (SOUNDCLOUD DIRECT + KODA SERVER + АНТИБЛЮР!) ====================
   Future<KodaStreamInfo?> resolveStream(
     KodaTrack track, {
@@ -60,25 +116,26 @@ class KodaApiClient {
       );
     }
 
-    if (!forceCache && uncensored && track.scTranscodingUrl != null && track.scTranscodingUrl!.startsWith('http')) {
+    // Only try direct SoundCloud audio CDN when NOT in Zero-VPN gateway mode (cf-media.sndcdn.com is blocked in RF!)
+    if (!KodaGateway.useGateway && !forceCache && uncensored && track.scTranscodingUrl != null && track.scTranscodingUrl!.startsWith('http')) {
       try {
         final scFast = await soundcloud
             .resolveFromTranscodingUrl(
               track.scTranscodingUrl!,
               fallbackDuration: track.duration,
             )
-            .timeout(const Duration(milliseconds: 3500));
+            .timeout(const Duration(milliseconds: 1800));
         if (scFast != null && scFast.url.startsWith('http')) {
           return scFast;
         }
       } catch (_) {}
     }
 
-    if (!forceCache && track.scId != null && track.scId!.isNotEmpty && uncensored) {
+    if (!KodaGateway.useGateway && !forceCache && track.scId != null && track.scId!.isNotEmpty && uncensored) {
       try {
         final scDirect = await soundcloud
             .resolveStreamUrl(track.scId!)
-            .timeout(const Duration(milliseconds: 4500));
+            .timeout(const Duration(milliseconds: 2500));
         if (scDirect != null && scDirect.url.startsWith('http')) {
           return scDirect;
         }
@@ -87,7 +144,6 @@ class KodaApiClient {
 
     final supportsHls = Platform.isIOS || Platform.isMacOS;
     final expDur = track.catalogDuration ?? track.duration;
-
     for (int attempt = 0; attempt < 2; attempt++) {
       try {
         final resp = await _http
@@ -118,9 +174,10 @@ class KodaApiClient {
         if (resp.statusCode == 200) {
           final data = jsonDecode(utf8.decode(resp.bodyBytes));
           if (data is Map && data['url'] != null && data['url'].toString().isNotEmpty) {
+            final finalUrl = KodaGateway.rewriteStreamUrl(data['url'].toString());
             return KodaStreamInfo(
-              url: data['url'].toString(),
-              permanent: data['permanent'] == true,
+              url: finalUrl,
+              permanent: data['permanent'] == true || finalUrl.contains('/audio/'),
               duration: (data['duration'] is num) ? (data['duration'] as num).round() : track.duration,
               source: (data['source'] ?? 'stream').toString(),
               uncensored: uncensored,
@@ -642,7 +699,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(query.trim());
       final resp = await _http
-          .get(Uri.parse('https://itunes.apple.com/search?term=$qEnc&entity=song&limit=$limit&country=$country'))
+          .get(Uri.parse('${KodaGateway.itunesBase}/search?term=$qEnc&entity=song&limit=$limit&country=$country'))
           .timeout(const Duration(seconds: 5));
       if (resp.statusCode != 200) return [];
       final d = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -681,7 +738,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(query.trim());
       final resp = await _http
-          .get(Uri.parse('https://api.deezer.com/search?q=$qEnc&limit=$limit'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search?q=$qEnc&limit=$limit'))
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return [];
       final d = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -721,7 +778,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(artistName.trim());
       final aResp = await _http
-          .get(Uri.parse('https://api.deezer.com/search/artist?q=$qEnc&limit=1'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/artist?q=$qEnc&limit=1'))
           .timeout(const Duration(seconds: 5));
       if (aResp.statusCode != 200) return const [];
       final ad = jsonDecode(utf8.decode(aResp.bodyBytes));
@@ -730,7 +787,7 @@ class KodaApiClient {
       if (dzId == null || dzId.isEmpty) return const [];
 
       final rResp = await _http
-          .get(Uri.parse('https://api.deezer.com/artist/$dzId/related?limit=4'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/artist/$dzId/related?limit=4'))
           .timeout(const Duration(seconds: 5));
       if (rResp.statusCode != 200) return const [];
       final rd = jsonDecode(utf8.decode(rResp.bodyBytes));
@@ -740,7 +797,7 @@ class KodaApiClient {
 
       final topLists = await Future.wait(relIds.map((rid) async {
         try {
-          final tr = await _http.get(Uri.parse('https://api.deezer.com/artist/$rid/top?limit=4')).timeout(const Duration(seconds: 5));
+          final tr = await _http.get(Uri.parse('${KodaGateway.deezerApiBase}/artist/$rid/top?limit=4')).timeout(const Duration(seconds: 5));
           if (tr.statusCode != 200) return const <KodaTrack>[];
           final td = jsonDecode(utf8.decode(tr.bodyBytes));
           if (td is! Map || td['data'] is! List) return const <KodaTrack>[];
@@ -1085,7 +1142,7 @@ class KodaApiClient {
         try {
           final exactResp = await _http
               .get(
-                Uri.parse('https://lrclib.net/api/get?track_name=$tEnc&artist_name=$aEnc&duration=$targetDur'),
+                Uri.parse('${KodaGateway.lrclibBase}/api/get?track_name=$tEnc&artist_name=$aEnc&duration=$targetDur'),
                 headers: _lrcHeaders,
               )
               .timeout(const Duration(seconds: 5));
@@ -1114,7 +1171,7 @@ class KodaApiClient {
 
       final resp = await _http
           .get(
-            Uri.parse('https://lrclib.net/api/search?track_name=$tEnc&artist_name=$aEnc'),
+            Uri.parse('${KodaGateway.lrclibBase}/api/search?track_name=$tEnc&artist_name=$aEnc'),
             headers: _lrcHeaders,
           )
           .timeout(const Duration(seconds: 6));
@@ -1136,7 +1193,7 @@ class KodaApiClient {
           try {
             final qEnc = Uri.encodeQueryComponent(q);
             final qResp = await _http
-                .get(Uri.parse('https://lrclib.net/api/search?q=$qEnc'), headers: _lrcHeaders)
+                .get(Uri.parse('${KodaGateway.lrclibBase}/api/search?q=$qEnc'), headers: _lrcHeaders)
                 .timeout(const Duration(seconds: 5));
             if (qResp.statusCode == 200) {
               addItems(jsonDecode(utf8.decode(qResp.bodyBytes)));
@@ -1799,7 +1856,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(clean);
       final r = await _http
-          .get(Uri.parse('https://api.deezer.com/search/artist?q=$qEnc&limit=4'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/artist?q=$qEnc&limit=4'))
           .timeout(const Duration(seconds: 5));
       if (r.statusCode == 200) {
         final d = jsonDecode(utf8.decode(r.bodyBytes));
@@ -1844,7 +1901,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(clean);
       final r = await _http
-          .get(Uri.parse('https://api.deezer.com/search/playlist?q=$qEnc&limit=$limit'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/playlist?q=$qEnc&limit=$limit'))
           .timeout(const Duration(seconds: 6));
       if (r.statusCode != 200) return const [];
       final d = jsonDecode(utf8.decode(r.bodyBytes));
@@ -1884,7 +1941,7 @@ class KodaApiClient {
     if (pl.provider == 'deezer') {
       try {
         final r = await _http
-            .get(Uri.parse('https://api.deezer.com/playlist/${pl.id}/tracks?limit=40'))
+            .get(Uri.parse('${KodaGateway.deezerApiBase}/playlist/${pl.id}/tracks?limit=40'))
             .timeout(const Duration(seconds: 7));
         if (r.statusCode == 200) {
           final d = jsonDecode(utf8.decode(r.bodyBytes));

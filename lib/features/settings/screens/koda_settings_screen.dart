@@ -263,9 +263,9 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Column(
                   children: [
-                    Text('KODA 5.8.2', style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8)),
+                    Text('KODA 5.9', style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8)),
                     const SizedBox(height: 4),
-                    Text('Wave 5.0 · Dotify 120fps Lyrics · iOS 26 Widgets', style: KodaType.caption(p.text3, size: 11.5)),
+                    Text('Zero-VPN Gateway · Instant Pre-Cache · Wave 5.0', style: KodaType.caption(p.text3, size: 11.5)),
                   ],
                 ),
               ),

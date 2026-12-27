@@ -190,7 +190,7 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
                 fit: StackFit.expand,
                 children: [
                   CachedNetworkImage(
-                    imageUrl: track.cover,
+                    imageUrl: kodaResolveImageUrl(track.cover),
                     httpHeaders: kKodaImageHeaders,
                     fit: BoxFit.cover,
                     alignment: const Alignment(0.0, -0.22),

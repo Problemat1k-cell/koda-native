@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/koda_models.dart';
+import 'koda_gateway.dart';
 
 /// Direct SoundCloud API v2 Client with automatic client_id discovery,
 /// instant transcoding URL capture (cuts playback start latency in half),
 /// multi-seed `/tracks/{id}/related` engine, and playlist import.
 class KodaSoundCloudClient {
-  static const String _apiBase = 'https://api-v2.soundcloud.com';
+  String get _apiBase => KodaGateway.soundcloudApiBase;
   static const Map<String, String> _webHeaders = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     'Accept': 'application/json, text/plain, */*',
@@ -26,6 +27,10 @@ class KodaSoundCloudClient {
     if (_overrideClientId.isNotEmpty) _clientId = _overrideClientId;
   }
 
+  void resetFailureCooldown() {
+    _lastFailMs = 0;
+  }
+
   bool get isAvailable => (_overrideClientId.isNotEmpty || (_clientId != null && _clientId!.isNotEmpty));
 
   Future<String?> ensureClientId({bool forceRefresh = false}) async {
@@ -42,7 +47,7 @@ class KodaSoundCloudClient {
   Future<String?> _discoverClientId() async {
     try {
       final homeResp = await _http
-          .get(Uri.parse('https://soundcloud.com/discover'), headers: _webHeaders)
+          .get(Uri.parse('${KodaGateway.soundcloudWebBase}/discover'), headers: _webHeaders)
           .timeout(const Duration(seconds: 6));
       if (homeResp.statusCode != 200) {
         _lastFailMs = DateTime.now().millisecondsSinceEpoch;
@@ -60,7 +65,8 @@ class KodaSoundCloudClient {
       final idRe = RegExp(r'client_id\s*[:=]\s*["\x27]([a-zA-Z0-9]{24,40})["\x27]');
       for (final jsUrl in scriptUrls) {
         try {
-          final jsResp = await _http.get(Uri.parse(jsUrl), headers: _webHeaders).timeout(const Duration(seconds: 5));
+          final fetchUrl = KodaGateway.rewriteSoundCloudAssetUrl(jsUrl);
+          final jsResp = await _http.get(Uri.parse(fetchUrl), headers: _webHeaders).timeout(const Duration(seconds: 5));
           if (jsResp.statusCode != 200) continue;
           final js = utf8.decode(jsResp.bodyBytes, allowMalformed: true);
           final m = idRe.firstMatch(js);
@@ -208,7 +214,7 @@ class KodaSoundCloudClient {
       final cid = await ensureClientId(forceRefresh: attempt > 0);
       if (cid == null || cid.isEmpty) return null;
       try {
-        final transUri = Uri.parse(transcodingUrl).replace(queryParameters: {'client_id': cid});
+        final transUri = Uri.parse(KodaGateway.rewriteSoundCloudApiUrl(transcodingUrl)).replace(queryParameters: {'client_id': cid});
         final resp = await _http.get(transUri, headers: _webHeaders).timeout(const Duration(seconds: 5));
         if (resp.statusCode == 200) {
           final d = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -442,7 +448,7 @@ class KodaSoundCloudClient {
         final cid = await ensureClientId();
         if (cid != null && cid.isNotEmpty) {
           final batch = missingIds.take(30).join(',');
-          final uri = Uri.parse('https://api-v2.soundcloud.com/tracks?ids=$batch&client_id=$cid');
+          final uri = Uri.parse('$_apiBase/tracks?ids=$batch&client_id=$cid');
           final r = await _http.get(uri, headers: _webHeaders).timeout(const Duration(seconds: 7));
           if (r.statusCode == 200) {
             final list = jsonDecode(utf8.decode(r.bodyBytes));

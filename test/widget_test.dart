@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:koda_native/core/theme/koda_theme.dart';
 import 'package:koda_native/data/models/koda_models.dart';
 import 'package:koda_native/data/services/koda_api.dart';
+import 'package:koda_native/data/services/koda_gateway.dart';
 import 'package:koda_native/data/wave/wave_engine_v3.dart';
 
 void main() {
@@ -227,5 +228,50 @@ void main() {
     expect(res.lines[2].hasWordTimings, isTrue);
     expect(res.lines[2].words.length, 3);
     expect(res.lines.last.time.inMilliseconds, 84300);
+  });
+
+  test('KodaGateway v5.9 Zero-VPN routing, cover rewriting & legacy proxy migration', () {
+    // Legacy v5.8 settings auto-migrate once to builtin Zero-VPN gateway
+    final migrated = KodaSettings.fromJson(const {'proxyMode': 'off', 'proxyCovers': false});
+    expect(migrated.proxyMode, 'builtin');
+    expect(migrated.proxyCovers, isTrue);
+
+    // Explicit user opt-out after v5.9 sticks permanently
+    final optedOut = KodaSettings.fromJson(const {'proxyMigratedV59': true, 'proxyMode': 'off', 'proxyCovers': false});
+    expect(optedOut.proxyMode, 'off');
+    expect(optedOut.proxyCovers, isFalse);
+
+    KodaGateway.configure(mode: 'builtin', customUrl: '', proxyCovers: true);
+    expect(KodaGateway.useGateway, isTrue);
+    expect(KodaGateway.kodaApiBase, '${KodaGateway.defaultGateway}/koda-api');
+    expect(KodaGateway.soundcloudApiBase, '${KodaGateway.defaultGateway}/sc-api');
+    expect(KodaGateway.lrclibBase, '${KodaGateway.defaultGateway}/lrc-api');
+    expect(
+      KodaGateway.rewriteCoverUrl('https://i1.sndcdn.com/artworks-123-t500x500.jpg'),
+      '${KodaGateway.defaultGateway}/img/sc/artworks-123-t500x500.jpg',
+    );
+    expect(
+      KodaGateway.rewriteCoverUrl('https://avatars.yandex.net/get-music-content/1/400x400'),
+      'https://avatars.yandex.net/get-music-content/1/400x400',
+    );
+
+    expect(
+      KodaGateway.rewriteCoverUrl('https://lh3.googleusercontent.com/abc=w544-h544'),
+      '${KodaGateway.defaultGateway}/img/gg/abc=w544-h544',
+    );
+
+    // Boot fallback safety net cleanly falls back to direct without altering saved config
+    KodaGateway.setBootFallbackDirect(true);
+    expect(KodaGateway.useGateway, isFalse);
+    expect(KodaGateway.kodaApiBase, KodaGateway.directVercelBase);
+    expect(KodaGateway.configuredGateway, KodaGateway.defaultGateway);
+    KodaGateway.setBootFallbackDirect(false);
+
+    KodaGateway.configure(mode: 'custom', customUrl: 'https://stream.koda.ru/', proxyCovers: true);
+    expect(KodaGateway.kodaApiBase, 'https://stream.koda.ru/koda-api');
+
+    KodaGateway.configure(mode: 'off', customUrl: '', proxyCovers: false);
+    expect(KodaGateway.useGateway, isFalse);
+    expect(KodaGateway.kodaApiBase, KodaGateway.directVercelBase);
   });
 }

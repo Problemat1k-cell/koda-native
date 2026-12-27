@@ -619,7 +619,7 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                   child: ImageFiltered(
                     imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
                     child: CachedNetworkImage(
-                      imageUrl: track.cover,
+                      imageUrl: kodaResolveImageUrl(track.cover),
                       httpHeaders: kKodaImageHeaders,
                       fit: BoxFit.cover,
                       memCacheWidth: 140,

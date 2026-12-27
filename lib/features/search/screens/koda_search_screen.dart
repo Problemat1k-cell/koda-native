@@ -564,7 +564,7 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
                           color: p.surface2,
                           child: res.artists.first.picture.startsWith('http')
                               ? CachedNetworkImage(
-                                  imageUrl: res.artists.first.picture,
+                                  imageUrl: kodaResolveImageUrl(res.artists.first.picture),
                                   httpHeaders: kKodaImageHeaders,
                                   fit: BoxFit.cover,
                                   memCacheWidth: 180,
@@ -664,7 +664,7 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
                                   color: p.surface2,
                                   child: a.picture.startsWith('http')
                                       ? CachedNetworkImage(
-                                          imageUrl: a.picture,
+                                          imageUrl: kodaResolveImageUrl(a.picture),
                                           httpHeaders: kKodaImageHeaders,
                                           fit: BoxFit.cover,
                                           memCacheWidth: 220,
@@ -714,7 +714,7 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
                                 height: 54,
                                 color: p.surface2,
                                 child: a.picture.startsWith('http')
-                                    ? CachedNetworkImage(imageUrl: a.picture, httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 160)
+                                    ? CachedNetworkImage(imageUrl: kodaResolveImageUrl(a.picture), httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 160)
                                     : Center(child: KodaVectorIcon(KodaIcon.profile, size: 22, color: p.text3)),
                               ),
                             ),

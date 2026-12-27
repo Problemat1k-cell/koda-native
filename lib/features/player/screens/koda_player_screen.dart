@@ -287,7 +287,7 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
                 final t = widget.store.queue[idx];
                 final img = t.cover.startsWith('http')
                     ? CachedNetworkImage(
-                        imageUrl: t.cover,
+                        imageUrl: kodaResolveImageUrl(t.cover),
                         httpHeaders: kKodaImageHeaders,
                         fit: BoxFit.cover,
                         memCacheWidth: 900,
@@ -372,7 +372,7 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
                   sigmaY: isBlur ? 24 : 32,
                 ),
                 child: CachedNetworkImage(
-                  imageUrl: track.cover,
+                  imageUrl: kodaResolveImageUrl(track.cover),
                   httpHeaders: kKodaImageHeaders,
                   fit: BoxFit.cover,
                   memCacheWidth: isBlur ? 220 : 120,

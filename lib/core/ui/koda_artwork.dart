@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../data/models/koda_models.dart';
 import '../../data/services/koda_api.dart';
+import '../../data/services/koda_gateway.dart';
 import '../../state/koda_store.dart';
 import '../theme/koda_theme.dart';
 import 'koda_icons.dart';
@@ -16,20 +17,21 @@ const Map<String, String> kKodaImageHeaders = {
   'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
 };
 
+String kodaResolveImageUrl(String url) => KodaGateway.rewriteCoverUrl(url);
+
 String optimizeArtworkUrl(String url, double logicalSize) {
   if (!url.startsWith('http')) return url;
+  String out = url;
   if (logicalSize <= 84) {
-    if (url.contains('avatars.yandex.net') && url.contains('/400x400')) {
-      return url.replaceAll('/400x400', '/200x200');
-    }
-    if (url.contains('dzcdn.net') && url.contains('500x500')) {
-      return url.replaceAll('500x500', '250x250');
-    }
-    if (url.contains('mzstatic.com') && url.contains('600x600bb')) {
-      return url.replaceAll('600x600bb', '200x200bb');
+    if (out.contains('avatars.yandex.net') && out.contains('/400x400')) {
+      out = out.replaceAll('/400x400', '/200x200');
+    } else if (out.contains('dzcdn.net') && out.contains('500x500')) {
+      out = out.replaceAll('500x500', '250x250');
+    } else if (out.contains('mzstatic.com') && out.contains('600x600bb')) {
+      out = out.replaceAll('600x600bb', '200x200bb');
     }
   }
-  return url;
+  return KodaGateway.rewriteCoverUrl(out);
 }
 
 class KodaSmartImage extends StatelessWidget {
@@ -74,7 +76,7 @@ class KodaSmartImage extends StatelessWidget {
     }
     if (source.startsWith('http')) {
       return CachedNetworkImage(
-        imageUrl: source,
+        imageUrl: kodaResolveImageUrl(source),
         httpHeaders: kKodaImageHeaders,
         fit: fit,
         memCacheWidth: memCacheWidth,

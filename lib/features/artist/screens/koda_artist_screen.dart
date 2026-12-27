@@ -102,7 +102,7 @@ class _KodaArtistScreenState extends State<KodaArtistScreen> {
                         fit: StackFit.expand,
                         children: [
                           if (pic.startsWith('http'))
-                            CachedNetworkImage(imageUrl: pic, httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 720)
+                            CachedNetworkImage(imageUrl: kodaResolveImageUrl(pic), httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 720)
                           else
                             Container(
                               color: p.surface2,
@@ -353,7 +353,7 @@ class _KodaArtistScreenState extends State<KodaArtistScreen> {
                                           height: 70,
                                           color: p.surface2,
                                           child: r.picture.startsWith('http')
-                                              ? CachedNetworkImage(imageUrl: r.picture, httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 160)
+                                              ? CachedNetworkImage(imageUrl: kodaResolveImageUrl(r.picture), httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 160)
                                               : Center(child: Text(r.name.substring(0, 1).toUpperCase(), style: KodaType.title(p.text2))),
                                         ),
                                       ),

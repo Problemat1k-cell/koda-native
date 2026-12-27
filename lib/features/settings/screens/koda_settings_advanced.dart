@@ -8,6 +8,7 @@ import '../../../core/ui/koda_icons.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../data/services/koda_api.dart';
+import '../../../data/services/koda_gateway.dart';
 import '../../../state/koda_store.dart';
 import '../../library/screens/koda_import_screen.dart';
 import '../../player/widgets/koda_fx_sheet.dart';
@@ -1339,6 +1340,24 @@ class KodaSettingsProxyScreen extends StatefulWidget {
 class _KodaSettingsProxyScreenState extends State<KodaSettingsProxyScreen> {
   late final TextEditingController _proxyCtrl;
   late final TextEditingController _scIdCtrl;
+  bool _testingGateway = false;
+  String? _gatewayStatus;
+  bool _gatewayOk = false;
+
+  Future<void> _testGateway() async {
+    if (_testingGateway) return;
+    setState(() {
+      _testingGateway = true;
+      _gatewayStatus = 'Проверяем соединение...';
+    });
+    final res = await widget.store.api.checkGatewayHealth();
+    if (!mounted) return;
+    setState(() {
+      _testingGateway = false;
+      _gatewayOk = res.ok;
+      _gatewayStatus = res.detail;
+    });
+  }
 
   @override
   void initState() {
@@ -1376,27 +1395,76 @@ class _KodaSettingsProxyScreenState extends State<KodaSettingsProxyScreen> {
                   onHaptic: widget.store.hapticSelection,
                   onSelect: (v) => widget.store.updateSettings(s.copyWith(proxyMode: v)),
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  s.proxyMode == 'builtin'
+                      ? 'Встроенный шлюз KODA (${KodaGateway.defaultGateway.replaceFirst('https://', '')}) — работа в РФ без VPN и быстрая раздача кэша.'
+                      : (s.proxyMode == 'custom'
+                          ? 'Укажите адрес своего Caddy-шлюза (например https://stream.site.ru).'
+                          : 'Прямое подключение к серверам (требует VPN в РФ).'),
+                  style: KodaType.caption(p.text3, size: 11.5),
+                ),
                 if (s.proxyMode == 'custom') ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _proxyCtrl,
-                    keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
-                    style: KodaType.monoStyle(p.text, size: 12.5),
-                    onSubmitted: (v) => widget.store.updateSettings(s.copyWith(customProxyUrl: v.trim())),
-                    decoration: InputDecoration(
-                      hintText: 'http://user:pass@host:port',
-                      hintStyle: KodaType.monoStyle(p.text3, size: 12),
-                      filled: true,
-                      fillColor: p.surface2,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                    ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _proxyCtrl,
+                          keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
+                          style: KodaType.monoStyle(p.text, size: 12.5),
+                          onSubmitted: (v) => widget.store.updateSettings(s.copyWith(customProxyUrl: v.trim())),
+                          decoration: InputDecoration(
+                            hintText: 'https://stream.yourdomain.ru',
+                            hintStyle: KodaType.monoStyle(p.text3, size: 12),
+                            filled: true,
+                            fillColor: p.surface2,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      KodaPill(
+                        label: 'OK',
+                        height: 38,
+                        active: true,
+                        onTap: () {
+                          widget.store.updateSettings(s.copyWith(customProxyUrl: _proxyCtrl.text.trim()));
+                          widget.store.showToast('Адрес шлюза сохранён');
+                        },
+                      ),
+                    ],
                   ),
                 ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    KodaPill(
+                      label: _testingGateway ? 'Проверка...' : 'Проверить шлюз',
+                      icon: KodaIcon.bolt,
+                      height: 34,
+                      active: _gatewayOk,
+                      limeActive: true,
+                      onTap: _testingGateway ? null : _testGateway,
+                    ),
+                    if (_gatewayStatus != null) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _gatewayStatus!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: KodaType.caption(_gatewayOk ? p.lime : p.text2, size: 11.5, weight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
                 Divider(height: 22, color: p.border),
                 KodaSettingsSwitchRow(
                   title: 'Проксировать обложки',
-                  subtitle: 'Загружать обложки через шлюз при блокировках',
+                  subtitle: 'Загружать обложки SoundCloud / YouTube / Deezer через шлюз без VPN',
                   value: s.proxyCovers,
                   onChanged: (v) => widget.store.updateSettings(s.copyWith(proxyCovers: v)),
                 ),

@@ -1034,7 +1034,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                             child: ClipOval(
                               child: a.picture.startsWith('http')
                                   ? CachedNetworkImage(
-                                      imageUrl: a.picture,
+                                      imageUrl: kodaResolveImageUrl(a.picture),
                                       httpHeaders: kKodaImageHeaders,
                                       fit: BoxFit.cover,
                                       memCacheWidth: 160,
@@ -1557,7 +1557,7 @@ class _EditorialPosterCard extends StatelessWidget {
               // Atmospheric artwork backdrop or rich dark tint gradient
               if (coverUrl.startsWith('http'))
                 CachedNetworkImage(
-                  imageUrl: coverUrl,
+                  imageUrl: kodaResolveImageUrl(coverUrl),
                   httpHeaders: kKodaImageHeaders,
                   fit: BoxFit.cover,
                   memCacheWidth: 360,
@@ -1631,7 +1631,7 @@ class _EditorialPosterCard extends StatelessWidget {
                     ),
                     child: ClipOval(
                       child: CachedNetworkImage(
-                        imageUrl: artistAvatarUrl,
+                        imageUrl: kodaResolveImageUrl(artistAvatarUrl),
                         httpHeaders: kKodaImageHeaders,
                         fit: BoxFit.cover,
                         memCacheWidth: 120,

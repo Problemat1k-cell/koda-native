@@ -284,7 +284,7 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                                           height: 66,
                                           color: p.surface2,
                                           child: a.picture.startsWith('http')
-                                              ? CachedNetworkImage(imageUrl: a.picture, httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 160)
+                                              ? CachedNetworkImage(imageUrl: kodaResolveImageUrl(a.picture), httpHeaders: kKodaImageHeaders, fit: BoxFit.cover, memCacheWidth: 160)
                                               : Center(child: Text(a.name.substring(0, 1).toUpperCase(), style: KodaType.title(p.text2))),
                                         ),
                                       ),

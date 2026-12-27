@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import '../models/koda_models.dart';
+import 'koda_gateway.dart';
 
 class KodaAudioEngine extends BaseAudioHandler with SeekHandler {
   static const MethodChannel _fxChannel = MethodChannel('com.koda.player/fx');
@@ -163,7 +164,7 @@ class KodaAudioEngine extends BaseAudioHandler with SeekHandler {
         artist: track.artistsDisplay,
         album: track.album.isNotEmpty ? track.album : 'KODA Music',
         duration: track.duration > 0 ? Duration(seconds: track.duration) : null,
-        artUri: track.cover.startsWith('http') ? Uri.tryParse(track.cover) : null,
+        artUri: track.cover.startsWith('http') ? Uri.tryParse(KodaGateway.rewriteCoverUrl(track.cover)) : null,
       ),
     );
   }
@@ -187,7 +188,6 @@ class KodaAudioEngine extends BaseAudioHandler with SeekHandler {
       throw StateError('No playable source');
     }
 
-    await applyFx(_fx);
     if (startPosition != null && startPosition > Duration.zero) {
       await _player.seek(startPosition);
     }
@@ -197,11 +197,15 @@ class KodaAudioEngine extends BaseAudioHandler with SeekHandler {
         _startFadeIn(crossfadeSec);
       } else {
         _fadeTimer?.cancel();
-        await _player.setVolume(_muted ? 0.0 : _userVolume);
+        final targetVol = _muted ? 0.0 : _userVolume;
+        if ((_player.volume - targetVol).abs() > 0.01) {
+          unawaited(_player.setVolume(targetVol));
+        }
       }
-      // Fire-and-forget play() — just_audio's Future resolves on pause/completion.
+      // Start audio immediately without blocking on platform FX channel round-trips!
       unawaited(_player.play());
     }
+    unawaited(applyFx(_fx));
   }
 
   void _startFadeIn(int seconds) {

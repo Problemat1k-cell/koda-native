@@ -1,0 +1,126 @@
+/// Centralized KODA v5.9 Zero-VPN Gateway & Media Router.
+/// Routes Vercel API, SoundCloud, Deezer, LRCLIB, iTunes, YouTube/Piped & blocked cover hosts
+/// through KODA's high-speed Caddy gateway (or a user's custom domain) so KODA works in Russia
+/// without VPN and streams cached tracks directly from Caddy with minimal latency.
+class KodaGateway {
+  static const String defaultGateway = 'https://104-143-215-130.sslip.io';
+  static const String directVercelBase = 'https://koda-app-otv7.vercel.app';
+
+  static String _proxyMode = 'builtin'; // 'builtin' | 'custom' | 'off'
+  static String _customGateway = '';
+  static bool _proxyCovers = true;
+  static bool _bootFallbackDirect = false;
+
+  static void configure({
+    required String mode,
+    required String customUrl,
+    required bool proxyCovers,
+  }) {
+    _proxyMode = mode.trim().toLowerCase();
+    var clean = customUrl.trim();
+    while (clean.endsWith('/')) {
+      clean = clean.substring(0, clean.length - 1);
+    }
+    _customGateway = clean;
+    _proxyCovers = proxyCovers;
+    _bootFallbackDirect = false;
+  }
+
+  /// Safety net: if VPS Caddyfile doesn't yet have /koda-health (HTTP 404),
+  /// temporarily fall back to direct mode for this session so the app never breaks.
+  static void setBootFallbackDirect(bool fallback) {
+    _bootFallbackDirect = fallback;
+  }
+
+  static bool get isBootFallbackDirect => _bootFallbackDirect;
+  static String get proxyMode => _proxyMode;
+  static bool get proxyCovers => _proxyCovers;
+
+  /// Configured gateway origin ignoring temporary boot fallback (used by health checks).
+  static String? get configuredGateway {
+    if (_proxyMode == 'off') return null;
+    if (_proxyMode == 'custom') {
+      if (_customGateway.startsWith('https://') || _customGateway.startsWith('http://')) {
+        return _customGateway;
+      }
+      return defaultGateway;
+    }
+    return defaultGateway;
+  }
+
+  /// Active HTTPS gateway origin (without trailing slash), or `null` when Direct mode is active.
+  static String? get activeGateway {
+    if (_bootFallbackDirect) return null;
+    if (_proxyMode == 'off') return null;
+    if (_proxyMode == 'custom') {
+      if (_customGateway.startsWith('https://') || _customGateway.startsWith('http://')) {
+        return _customGateway;
+      }
+      return defaultGateway;
+    }
+    return defaultGateway;
+  }
+
+  static bool get useGateway => activeGateway != null;
+
+  static String get kodaApiBase => activeGateway != null ? '${activeGateway!}/koda-api' : directVercelBase;
+  static String get soundcloudApiBase => activeGateway != null ? '${activeGateway!}/sc-api' : 'https://api-v2.soundcloud.com';
+  static String get soundcloudWebBase => activeGateway != null ? '${activeGateway!}/sc-web' : 'https://soundcloud.com';
+  static String get soundcloudCdnBase => activeGateway != null ? '${activeGateway!}/sc-cdn' : 'https://a-v2.sndcdn.com';
+  static String get deezerApiBase => activeGateway != null ? '${activeGateway!}/dz-api' : 'https://api.deezer.com';
+  static String get lrclibBase => activeGateway != null ? '${activeGateway!}/lrc-api' : 'https://lrclib.net';
+  static String get itunesBase => activeGateway != null ? '${activeGateway!}/itunes-api' : 'https://itunes.apple.com';
+  static String? get pipedGatewayBase => activeGateway != null ? '${activeGateway!}/piped-api' : null;
+  static String get healthUrl => configuredGateway != null ? '${configuredGateway!}/koda-health' : '$directVercelBase/api/stream?ping=1';
+
+  static String rewriteSoundCloudApiUrl(String url) {
+    final gw = activeGateway;
+    if (gw == null) return url;
+    if (url.startsWith('https://api-v2.soundcloud.com/')) {
+      return '$gw/sc-api/${url.substring('https://api-v2.soundcloud.com/'.length)}';
+    }
+    return url;
+  }
+
+  static String rewriteSoundCloudAssetUrl(String url) {
+    final gw = activeGateway;
+    if (gw == null) return url;
+    if (url.startsWith('https://a-v2.sndcdn.com/')) {
+      return '$gw/sc-cdn/${url.substring('https://a-v2.sndcdn.com/'.length)}';
+    }
+    return url;
+  }
+
+  static String rewriteStreamUrl(String url) {
+    final gw = activeGateway;
+    if (gw == null) return url;
+    if (url.startsWith('$directVercelBase/')) {
+      return '$gw/koda-api/${url.substring(directVercelBase.length + 1)}';
+    }
+    return url;
+  }
+
+  /// Rewrites blocked/throttled album artwork hosts (SoundCloud, YouTube, Deezer) through Caddy `/img/*`,
+  /// while leaving open/fast hosts (Yandex, Apple Music) direct to save VPS bandwidth!
+  static String rewriteCoverUrl(String url) {
+    final gw = activeGateway;
+    if (!_proxyCovers || gw == null || !url.startsWith('http')) return url;
+    const map = <String, String>{
+      'https://i1.sndcdn.com/': '/img/sc/',
+      'https://i2.sndcdn.com/': '/img/sc2/',
+      'https://i3.sndcdn.com/': '/img/sc3/',
+      'https://i4.sndcdn.com/': '/img/sc4/',
+      'https://a1.sndcdn.com/': '/img/sca/',
+      'https://i.ytimg.com/': '/img/yt/',
+      'https://lh3.googleusercontent.com/': '/img/gg/',
+      'https://e-cdns-images.dzcdn.net/': '/img/dz/',
+      'https://cdn-images.dzcdn.net/': '/img/dz2/',
+    };
+    for (final entry in map.entries) {
+      if (url.startsWith(entry.key)) {
+        return '$gw${entry.value}${url.substring(entry.key.length)}';
+      }
+    }
+    return url;
+  }
+}
