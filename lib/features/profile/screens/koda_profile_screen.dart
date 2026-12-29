@@ -8,6 +8,7 @@ import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_icons.dart';
 import '../../../core/ui/koda_surface.dart';
+import '../../../data/services/koda_gateway.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
@@ -735,8 +736,9 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
                             icon: KodaIcon.externalLink,
                             height: 30,
                             onTap: () {
-                              final u = prof.tgLink.startsWith('http') ? prof.tgLink : 'https://t.me/${prof.tgLink.replaceFirst('@', '')}';
-                              launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
+                              final raw = prof.tgLink.startsWith('http') ? prof.tgLink : 'https://t.me/${prof.tgLink.replaceFirst('@', '')}';
+                              final uri = KodaGateway.safeExternalUri(raw);
+                              if (uri != null) launchUrl(uri, mode: LaunchMode.externalApplication);
                             },
                           ),
                         if (prof.discordHandle.isNotEmpty)
@@ -754,8 +756,8 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
                             icon: KodaIcon.globe,
                             height: 30,
                             onTap: () {
-                              final u = prof.customLink.startsWith('http') ? prof.customLink : 'https://${prof.customLink}';
-                              launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
+                              final uri = KodaGateway.safeExternalUri(prof.customLink);
+                              if (uri != null) launchUrl(uri, mode: LaunchMode.externalApplication);
                             },
                           ),
                       ],

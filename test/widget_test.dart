@@ -304,4 +304,23 @@ void main() {
     expect(entry.listenedSec, 140);
     expect(entry.completed, isTrue);
   });
+
+  test('KodaGateway security validators reject HTTP, localhost, private IPs and unsafe schemes', () {
+    expect(KodaGateway.isSafeHttpsOrigin('https://stream.koda.ru'), isTrue);
+    expect(KodaGateway.isSafeHttpsOrigin('http://stream.koda.ru'), isFalse);
+    expect(KodaGateway.isSafeHttpsOrigin('https://127.0.0.1'), isFalse);
+    expect(KodaGateway.isSafeHttpsOrigin('https://localhost:8443'), isFalse);
+    expect(KodaGateway.isSafeHttpsOrigin('https://169.254.169.254'), isFalse);
+    expect(KodaGateway.isSafeHttpsOrigin('https://192.168.1.1'), isFalse);
+    expect(KodaGateway.isSafeHttpsOrigin('https://10.0.0.1'), isFalse);
+    expect(KodaGateway.isSafeHttpsOrigin('https://172.16.0.1'), isFalse);
+
+    expect(KodaGateway.safeExternalUri('https://t.me/koda_music')?.scheme, 'https');
+    expect(KodaGateway.safeExternalUri('example.com/profile')?.scheme, 'https');
+    expect(KodaGateway.safeExternalUri('javascript:alert(1)'), isNull);
+    expect(KodaGateway.safeExternalUri('koda://auth?token=evil'), isNull);
+    expect(KodaGateway.safeExternalUri('file:///etc/passwd'), isNull);
+    expect(KodaGateway.safeExternalUri('tel:+79991234567'), isNull);
+    expect(KodaGateway.safeExternalUri('data:text/html,hi'), isNull);
+  });
 }

@@ -261,12 +261,9 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               onTap: _onVersionTap,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                child: Column(
-                  children: [
-                    Text('KODA 5.9.1', style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8)),
-                    const SizedBox(height: 4),
-                    Text('Dynamic Island Live · Cloud Sync · Google ID · Zero-VPN', style: KodaType.caption(p.text3, size: 11.5)),
-                  ],
+                child: Text(
+                  'KODA 5.9.2',
+                  style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8),
                 ),
               ),
             ),

@@ -307,6 +307,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
       onRefresh: () async {
         await Future.wait([
           store.refreshWave(startPlayback: false),
+          store.loadChart(store.chartRegion, force: true),
           store.loadHomeDiscovery(force: true),
         ]);
       },

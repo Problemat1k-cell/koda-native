@@ -211,7 +211,22 @@ class _KodaChartsCarouselState extends State<KodaChartsCarousel> {
 
   Widget _buildTracksPage(KodaPalette p, KodaStore store, List<KodaTrack> tracks) {
     if (tracks.isEmpty) {
-      return Center(child: Text('Нет данных чарта', style: KodaType.caption(p.text2)));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Не удалось загрузить чарт', style: KodaType.caption(p.text2)),
+            const SizedBox(height: 10),
+            KodaPill(
+              label: 'Обновить',
+              icon: KodaIcon.refresh,
+              height: 34,
+              active: true,
+              onTap: () => store.loadChart(store.chartRegion, force: true),
+            ),
+          ],
+        ),
+      );
     }
     final shown = tracks.take(5).toList();
     return Padding(

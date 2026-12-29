@@ -11,6 +11,42 @@ class KodaGateway {
   static bool _proxyCovers = true;
   static bool _bootFallbackDirect = false;
 
+  /// Security validation: custom gateways MUST use HTTPS and must NOT target localhost / private metadata IPs.
+  static bool isSafeHttpsOrigin(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) return false;
+    final host = uri.host.toLowerCase();
+    if (host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host == '0.0.0.0' ||
+        host.endsWith('.local') ||
+        host.startsWith('169.254.') ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        RegExp(r'^172\.(1[6-9]|2\d|3[01])\.').hasMatch(host)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Security helper for user-provided external links (prevents koda://, javascript:, file:, tel:, data: injection).
+  static Uri? safeExternalUri(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.contains(RegExp(r'\s'))) return null;
+    final schemeMatch = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):').firstMatch(trimmed);
+    if (schemeMatch != null) {
+      final sch = schemeMatch.group(1)!.toLowerCase();
+      if (sch != 'https' && sch != 'http') return null;
+    }
+    final normalized = schemeMatch != null ? trimmed : 'https://$trimmed';
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return null;
+    final sch = uri.scheme.toLowerCase();
+    if ((sch != 'https' && sch != 'http') || uri.host.isEmpty || !uri.host.contains('.')) return null;
+    return uri;
+  }
+
   static void configure({
     required String mode,
     required String customUrl,
@@ -21,7 +57,7 @@ class KodaGateway {
     while (clean.endsWith('/')) {
       clean = clean.substring(0, clean.length - 1);
     }
-    _customGateway = clean;
+    _customGateway = isSafeHttpsOrigin(clean) ? clean : '';
     _proxyCovers = proxyCovers;
     _bootFallbackDirect = false;
   }
@@ -40,7 +76,7 @@ class KodaGateway {
   static String? get configuredGateway {
     if (_proxyMode == 'off') return null;
     if (_proxyMode == 'custom') {
-      if (_customGateway.startsWith('https://') || _customGateway.startsWith('http://')) {
+      if (isSafeHttpsOrigin(_customGateway)) {
         return _customGateway;
       }
       return defaultGateway;
@@ -53,7 +89,7 @@ class KodaGateway {
     if (_bootFallbackDirect) return null;
     if (_proxyMode == 'off') return null;
     if (_proxyMode == 'custom') {
-      if (_customGateway.startsWith('https://') || _customGateway.startsWith('http://')) {
+      if (isSafeHttpsOrigin(_customGateway)) {
         return _customGateway;
       }
       return defaultGateway;

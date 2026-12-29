@@ -878,9 +878,33 @@ if os.path.exists(man_path):
     if perm_block:
         m = m.replace("<application", perm_block + "\n    <application", 1)
 
+    os.makedirs(os.path.join(res_root, "xml"), exist_ok=True)
+    open(os.path.join(res_root, "xml", "network_security_config.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<network-security-config>\n'
+        '    <base-config cleartextTrafficPermitted="false">\n'
+        '        <trust-anchors>\n'
+        '            <certificates src="system" />\n'
+        '        </trust-anchors>\n'
+        '    </base-config>\n'
+        '    <domain-config cleartextTrafficPermitted="true">\n'
+        '        <domain includeSubdomains="false">127.0.0.1</domain>\n'
+        '        <domain includeSubdomains="false">localhost</domain>\n'
+        '    </domain-config>\n'
+        '</network-security-config>\n'
+    )
+
     m = re.sub(r'android:label="[^"]*"', 'android:label="KODA Music"', m, count=1)
-    if 'android:usesCleartextTraffic=' not in m:
-        m = m.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+    if 'android:allowBackup=' in m:
+        m = re.sub(r'android:allowBackup="[^"]*"', 'android:allowBackup="false"', m, count=1)
+    else:
+        m = m.replace("<application", '<application android:allowBackup="false"', 1)
+    if 'android:usesCleartextTraffic=' in m:
+        m = re.sub(r'android:usesCleartextTraffic="[^"]*"', 'android:usesCleartextTraffic="false"', m, count=1)
+    else:
+        m = m.replace("<application", '<application android:usesCleartextTraffic="false"', 1)
+    if 'android:networkSecurityConfig=' not in m:
+        m = m.replace("<application", '<application android:networkSecurityConfig="@xml/network_security_config"', 1)
     if 'android:hardwareAccelerated=' not in m:
         m = m.replace("<application", '<application android:hardwareAccelerated="true"', 1)
     if 'android:largeHeap=' not in m:

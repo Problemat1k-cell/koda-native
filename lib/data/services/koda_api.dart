@@ -711,14 +711,20 @@ class KodaApiClient {
   }
 
   Future<List<KodaTrack>> searchItunesTracks(String query, {int limit = 10, String country = 'RU'}) async {
-    try {
-      final qEnc = Uri.encodeQueryComponent(query.trim());
-      final resp = await _http
-          .get(Uri.parse('${KodaGateway.itunesBase}/search?term=$qEnc&entity=song&limit=$limit&country=$country'))
-          .timeout(const Duration(seconds: 5));
-      if (resp.statusCode != 200) return [];
-      final d = jsonDecode(utf8.decode(resp.bodyBytes));
-      if (d is! Map || d['results'] is! List) return [];
+    final qEnc = Uri.encodeQueryComponent(query.trim());
+    if (qEnc.isEmpty) return [];
+    final bases = <String>[
+      'https://itunes.apple.com',
+      if (KodaGateway.itunesBase != 'https://itunes.apple.com') KodaGateway.itunesBase,
+    ];
+    for (final base in bases) {
+      try {
+        final resp = await _http
+            .get(Uri.parse('$base/search?term=$qEnc&entity=song&limit=$limit&country=$country'))
+            .timeout(const Duration(seconds: 6));
+        if (resp.statusCode != 200) continue;
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is! Map || d['results'] is! List) continue;
       final out = <KodaTrack>[];
       final seen = <String>{};
       for (final item in d['results'] as List) {
@@ -743,10 +749,10 @@ class KodaApiClient {
           if (seen.add(t.trackKey)) out.add(t);
         }
       }
-      return out;
-    } catch (_) {
-      return [];
+      if (out.isNotEmpty) return out;
+      } catch (_) {}
     }
+    return [];
   }
 
   Future<List<KodaTrack>> searchDeezerTracks(String query, {int limit = 12}) async {
@@ -851,20 +857,288 @@ class KodaApiClient {
     }
   }
 
-  Future<List<KodaTrack>> fetchChartTracks(String region) async {
-    final seeds = region == 'GLOBAL'
-        ? ['Playboi Carti', 'The Weeknd', 'Travis Scott', 'Billie Eilish', 'Kendrick Lamar', 'Drake']
-        : ['Kai Angel', 'madk1d', 'Скриптонит', 'Friendly Thug 52 NGG', 'SALUKI', '9mice'];
-    final country = region == 'GLOBAL' ? 'US' : 'RU';
-    final batches = await Future.wait(seeds.take(6).map((s) => searchItunesTracks(s, limit: 2, country: country)));
-    final out = <KodaTrack>[];
-    final seen = <String>{};
-    for (int r = 0; r < 2; r++) {
-      for (final b in batches) {
-        if (r < b.length && seen.add(b[r].trackKey)) out.add(b[r]);
+  /// Live Apple Music / iTunes Official Top Songs RSS (updated daily with what RU / US really listens to!)
+  Future<List<KodaTrack>> _fetchLiveAppleTopSongs(String country, {int limit = 25}) async {
+    final cc = country.toLowerCase();
+    final appleLimit = limit <= 10 ? 10 : (limit <= 25 ? 25 : 50);
+    // 1. Apple Marketing Tools v2 (official Apple Music Most-Played chart — valid limits: 10, 25, 50)
+    for (final host in const ['rss.applemarketingtools.com', 'rss.marketingtools.apple.com']) {
+      try {
+        final resp = await _http
+            .get(Uri.parse('https://$host/api/v2/$cc/music/most-played/$appleLimit/songs.json'))
+            .timeout(const Duration(seconds: 7));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        final feed = d is Map ? d['feed'] : null;
+        final results = feed is Map ? feed['results'] : null;
+        if (results is List && results.isNotEmpty) {
+          final out = <KodaTrack>[];
+          final seen = <String>{};
+          for (final item in results) {
+            if (item is! Map) continue;
+            final title = KodaTrack.cleanTitle((item['name'] ?? '').toString());
+            final artist = (item['artistName'] ?? '').toString().trim();
+            if (title.isEmpty || artist.isEmpty) continue;
+            final rawCov = (item['artworkUrl100'] ?? '').toString();
+            final cov = rawCov.startsWith('http')
+                ? rawCov.replaceAll(RegExp(r'\d+x\d+bb'), '600x600bb')
+                : '';
+            String genre = '';
+            if (item['genres'] is List && (item['genres'] as List).isNotEmpty) {
+              final g0 = (item['genres'] as List).first;
+              if (g0 is Map && g0['name'] != null) genre = g0['name'].toString();
+            }
+            final t = KodaTrack(
+              id: 'am_${item['id'] ?? out.length}',
+              title: title,
+              artist: artist,
+              artists: KodaTrack.splitArtists(artist),
+              album: (item['collectionName'] ?? '').toString(),
+              cover: cov,
+              duration: 185,
+              genre: genre,
+              explicit: (item['contentAdvisoryRating'] ?? '').toString().toLowerCase() == 'explicit',
+              provider: 'itunes',
+            );
+            if (seen.add(t.trackKey)) out.add(t);
+          }
+          if (out.length >= 6) return out;
+        }
       }
+      } catch (_) {}
     }
-    return out.take(10).toList();
+
+    // 2. Classic iTunes Official RSS Top Songs JSON (direct + Caddy fallback)
+    final rssUrls = <String>[
+      'https://itunes.apple.com/$cc/rss/topsongs/limit=$limit/json',
+      if (KodaGateway.itunesBase != 'https://itunes.apple.com')
+        '${KodaGateway.itunesBase}/$cc/rss/topsongs/limit=$limit/json',
+    ];
+    for (final url in rssUrls) {
+      try {
+        final resp = await _http.get(Uri.parse(url)).timeout(const Duration(seconds: 7));
+        if (resp.statusCode != 200) continue;
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        final feed = d is Map ? d['feed'] : null;
+        final entries = feed is Map ? feed['entry'] : null;
+        if (entries is! List || entries.isEmpty) continue;
+        final out = <KodaTrack>[];
+        final seen = <String>{};
+        for (final item in entries) {
+          if (item is! Map) continue;
+          final title = KodaTrack.cleanTitle(
+            item['im:name'] is Map ? (item['im:name']['label'] ?? '').toString() : '',
+          );
+          final artist = item['im:artist'] is Map ? (item['im:artist']['label'] ?? '').toString().trim() : '';
+          if (title.isEmpty || artist.isEmpty) continue;
+          String cov = '';
+          if (item['im:image'] is List && (item['im:image'] as List).isNotEmpty) {
+            final lastImg = (item['im:image'] as List).last;
+            if (lastImg is Map && lastImg['label'] != null) {
+              cov = lastImg['label'].toString().replaceAll(RegExp(r'\d+x\d+bb'), '600x600bb');
+            }
+          }
+          final album = item['im:collection'] is Map && item['im:collection']['im:name'] is Map
+              ? (item['im:collection']['im:name']['label'] ?? '').toString()
+              : '';
+          final genre = item['category'] is Map && item['category']['attributes'] is Map
+              ? (item['category']['attributes']['label'] ?? '').toString()
+              : '';
+          final rawId = item['id'] is Map && item['id']['attributes'] is Map
+              ? (item['id']['attributes']['im:id'] ?? out.length).toString()
+              : '${out.length}';
+          final t = KodaTrack(
+            id: 'it_$rawId',
+            title: title,
+            artist: artist,
+            artists: KodaTrack.splitArtists(artist),
+            album: album,
+            cover: cov,
+            duration: 185,
+            genre: genre,
+            provider: 'itunes',
+          );
+          if (seen.add(t.trackKey)) out.add(t);
+        }
+        if (out.isNotEmpty) return out;
+      } catch (_) {}
+    }
+    return const [];
+  }
+
+  /// Live Apple Music Official Top Albums RSS (RU / US)
+  Future<List<KodaAlbum>> _fetchLiveAppleTopAlbums(String country, {int limit = 25}) async {
+    final cc = country.toLowerCase();
+    final appleLimit = limit <= 10 ? 10 : (limit <= 25 ? 25 : 50);
+    for (final host in const ['rss.applemarketingtools.com', 'rss.marketingtools.apple.com']) {
+      try {
+        final resp = await _http
+            .get(Uri.parse('https://$host/api/v2/$cc/music/most-played/$appleLimit/albums.json'))
+            .timeout(const Duration(seconds: 7));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        final results = (d is Map && d['feed'] is Map) ? d['feed']['results'] : null;
+        if (results is List && results.isNotEmpty) {
+          final out = <KodaAlbum>[];
+          final seen = <String>{};
+          for (final item in results) {
+            if (item is! Map) continue;
+            final title = (item['name'] ?? '').toString().trim();
+            final artist = (item['artistName'] ?? '').toString().trim();
+            final rawCov = (item['artworkUrl100'] ?? '').toString();
+            final cov = rawCov.startsWith('http')
+                ? rawCov.replaceAll(RegExp(r'\d+x\d+bb'), '600x600bb')
+                : '';
+            if (title.isEmpty || artist.isEmpty) continue;
+            if (seen.add('${artist.toLowerCase()}::${title.toLowerCase()}')) {
+              out.add(KodaAlbum(
+                dzId: 'am_alb_${item['id'] ?? out.length}',
+                title: title,
+                artist: artist,
+                cover: cov,
+              ));
+            }
+          }
+          if (out.isNotEmpty) return out;
+        }
+      }
+      } catch (_) {}
+    }
+
+    try {
+      final resp = await _http
+          .get(Uri.parse('https://itunes.apple.com/$cc/rss/topalbums/limit=$limit/json'))
+          .timeout(const Duration(seconds: 7));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        final entries = (d is Map && d['feed'] is Map) ? d['feed']['entry'] : null;
+        if (entries is List) {
+          final out = <KodaAlbum>[];
+          final seen = <String>{};
+          for (final item in entries) {
+            if (item is! Map) continue;
+            final title = item['im:name'] is Map ? (item['im:name']['label'] ?? '').toString().trim() : '';
+            final artist = item['im:artist'] is Map ? (item['im:artist']['label'] ?? '').toString().trim() : '';
+            String cov = '';
+            if (item['im:image'] is List && (item['im:image'] as List).isNotEmpty) {
+              final lastImg = (item['im:image'] as List).last;
+              if (lastImg is Map && lastImg['label'] != null) {
+                cov = lastImg['label'].toString().replaceAll(RegExp(r'\d+x\d+bb'), '600x600bb');
+              }
+            }
+            if (title.isEmpty || artist.isEmpty) continue;
+            if (seen.add('${artist.toLowerCase()}::${title.toLowerCase()}')) {
+              out.add(KodaAlbum(
+                dzId: 'it_alb_${out.length}',
+                title: title,
+                artist: artist,
+                cover: cov,
+              ));
+            }
+          }
+          if (out.isNotEmpty) return out;
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  /// Live Deezer Global Chart via KODA Caddy gateway (tracks + artists + albums)
+  Future<({List<KodaTrack> tracks, List<KodaArtist> artists, List<KodaAlbum> albums})> _fetchLiveDeezerGlobalChart() async {
+    try {
+      final resp = await _http
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/chart/0?limit=25'))
+          .timeout(const Duration(seconds: 7));
+      if (resp.statusCode != 200) {
+        return (tracks: const <KodaTrack>[], artists: const <KodaArtist>[], albums: const <KodaAlbum>[]);
+      }
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (d is! Map) {
+        return (tracks: const <KodaTrack>[], artists: const <KodaArtist>[], albums: const <KodaAlbum>[]);
+      }
+
+      final tracks = <KodaTrack>[];
+      final seenT = <String>{};
+      final rawTracks = d['tracks'] is Map ? d['tracks']['data'] : null;
+      if (rawTracks is List) {
+        for (final item in rawTracks) {
+          if (item is! Map || item['title'] == null) continue;
+          final art = item['artist'] is Map ? (item['artist']['name'] ?? '').toString() : '';
+          final cov = item['album'] is Map ? (item['album']['cover_big'] ?? item['album']['cover_medium'] ?? '').toString() : '';
+          final dur = (item['duration'] is num) ? (item['duration'] as num).round() : 180;
+          final t = KodaTrack(
+            id: 'dz_${item['id']}',
+            dzId: item['id']?.toString(),
+            title: KodaTrack.cleanTitle(item['title'].toString()),
+            artist: art,
+            artists: KodaTrack.splitArtists(art),
+            album: item['album'] is Map ? (item['album']['title'] ?? '').toString() : '',
+            cover: cov,
+            duration: dur,
+            catalogDuration: dur,
+            explicit: item['explicit_lyrics'] == true,
+            provider: 'deezer',
+          );
+          if (t.title.isNotEmpty && seenT.add(t.trackKey)) tracks.add(t);
+        }
+      }
+
+      final artists = <KodaArtist>[];
+      final seenA = <String>{};
+      final rawArts = d['artists'] is Map ? d['artists']['data'] : null;
+      if (rawArts is List) {
+        for (final item in rawArts) {
+          if (item is! Map || item['name'] == null) continue;
+          final name = item['name'].toString().trim();
+          final pic = (item['picture_big'] ?? item['picture_medium'] ?? '').toString();
+          if (name.isNotEmpty && seenA.add(name.toLowerCase())) {
+            artists.add(KodaArtist(name: name, picture: pic, genre: 'Global Chart'));
+          }
+        }
+      }
+
+      final albums = <KodaAlbum>[];
+      final seenAlb = <String>{};
+      final rawAlbs = d['albums'] is Map ? d['albums']['data'] : null;
+      if (rawAlbs is List) {
+        for (final item in rawAlbs) {
+          if (item is! Map || item['title'] == null) continue;
+          final title = item['title'].toString().trim();
+          final art = item['artist'] is Map ? (item['artist']['name'] ?? '').toString().trim() : '';
+          final cov = (item['cover_big'] ?? item['cover_medium'] ?? '').toString();
+          if (title.isNotEmpty && seenAlb.add('${art.toLowerCase()}::${title.toLowerCase()}')) {
+            albums.add(KodaAlbum(dzId: '${item['id'] ?? albums.length}', title: title, artist: art, cover: cov));
+          }
+        }
+      }
+
+      return (tracks: tracks, artists: artists, albums: albums);
+    } catch (_) {
+      return (tracks: const <KodaTrack>[], artists: const <KodaArtist>[], albums: const <KodaAlbum>[]);
+    }
+  }
+
+  /// Live Yandex Music Official Russia Chart via KODA backend `/api/import`
+  Future<List<KodaTrack>> _fetchYandexRuChart() async {
+    try {
+      final imp = await importByUrl('https://music.yandex.ru/chart');
+      if (imp.ok && imp.tracks.length >= 6) return imp.tracks;
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<KodaTrack>> fetchChartTracks(String region) async {
+    final isGlobal = region == 'GLOBAL';
+    final live = await _fetchLiveAppleTopSongs(isGlobal ? 'us' : 'ru', limit: 25);
+    if (live.isNotEmpty) return live;
+    if (isGlobal) {
+      final dz = await _fetchLiveDeezerGlobalChart();
+      if (dz.tracks.isNotEmpty) return dz.tracks;
+    } else {
+      final ym = await _fetchYandexRuChart();
+      if (ym.isNotEmpty) return ym;
+    }
+    return const [];
   }
 
   Future<List<KodaTrack>> fetchCollectionTracks(List<String> seeds) async {
@@ -1704,65 +1978,121 @@ class KodaApiClient {
     return out;
   }
 
-  /// Fetches full 4-category Charts Bundle (Tracks, Artists, Albums, Playlists) for RU or GLOBAL!
+  /// Fetches REAL live 4-category Charts Bundle (Tracks, Artists, Albums, Playlists) for RU or GLOBAL!
+  /// Sources: Apple Music Official Top Charts (RU/US) + Yandex Music RU Chart + Deezer Global Chart.
   Future<KodaChartBundle> fetchChartBundle(String region) async {
     final isGlobal = region == 'GLOBAL';
-    final artistSeeds = isGlobal
-        ? const ['Playboi Carti', 'The Weeknd', 'Travis Scott', 'Billie Eilish', 'Kendrick Lamar', 'Ken Carson', 'SZA', 'Fred again', 'Drake', 'Don Toliver']
-        : const ['Kai Angel', 'madk1d', '9mice', 'FORTUNA 812', 'CUPSIZE', 'Скриптонит', 'Friendly Thug 52 NGG', 'SALUKI', 'тёмный принц', 'ANIKV'];
-    final country = isGlobal ? 'US' : 'RU';
+    final cc = isGlobal ? 'us' : 'ru';
 
-    final trackBatchesFut = Future.wait(artistSeeds.take(8).map((s) => searchItunesTracks(s, limit: 3, country: country)));
-    final coversFut = fetchArtistCovers(artistSeeds);
+    final appleSongsFut = _fetchLiveAppleTopSongs(cc, limit: 25);
+    final appleAlbumsFut = _fetchLiveAppleTopAlbums(cc, limit: 25);
+    final secondaryFut = isGlobal ? _fetchLiveDeezerGlobalChart() : null;
+    final ymRuFut = !isGlobal ? _fetchYandexRuChart() : null;
 
-    final trackBatches = await trackBatchesFut;
-    final covers = await coversFut;
+    var tracks = await appleSongsFut;
+    var albums = await appleAlbumsFut;
+    List<KodaArtist> dzArtists = const [];
 
-    final tracks = <KodaTrack>[];
-    final seenT = <String>{};
-    for (int r = 0; r < 3; r++) {
-      for (final b in trackBatches) {
-        if (r < b.length && seenT.add(b[r].trackKey)) tracks.add(b[r]);
+    if (isGlobal && secondaryFut != null) {
+      final dz = await secondaryFut;
+      if (tracks.isEmpty) tracks = dz.tracks;
+      if (albums.isEmpty) albums = dz.albums;
+      dzArtists = dz.artists;
+    } else if (!isGlobal && ymRuFut != null) {
+      final ymTracks = await ymRuFut;
+      if (ymTracks.length >= 8) {
+        final merged = <KodaTrack>[];
+        final seen = <String>{};
+        final maxLen = ymTracks.length > tracks.length ? ymTracks.length : tracks.length;
+        for (int i = 0; i < maxLen && merged.length < 30; i++) {
+          if (i < ymTracks.length && seen.add(ymTracks[i].trackKey)) merged.add(ymTracks[i]);
+          if (i < tracks.length && seen.add(tracks[i].trackKey)) merged.add(tracks[i]);
+        }
+        tracks = merged;
       }
     }
+
+    if (tracks.isEmpty) {
+      final dzFallback = await _fetchLiveDeezerGlobalChart();
+      tracks = dzFallback.tracks;
+      if (albums.isEmpty) albums = dzFallback.albums;
+      if (dzArtists.isEmpty) dzArtists = dzFallback.artists;
+    }
+
+    final rankedNames = <String>[];
+    final seenArt = <String>{};
+    final fallbackCoverByArtist = <String, String>{};
+    for (final t in tracks) {
+      final primary = t.primaryArtist.trim();
+      if (primary.isEmpty) continue;
+      final low = primary.toLowerCase();
+      if (t.cover.startsWith('http')) {
+        fallbackCoverByArtist.putIfAbsent(low, () => t.cover);
+      }
+      if (seenArt.add(low)) {
+        rankedNames.add(primary);
+        if (rankedNames.length >= 14) break;
+      }
+    }
+    for (final alb in albums) {
+      if (rankedNames.length >= 14) break;
+      final primary = KodaTrack.splitArtists(alb.artist).first.trim();
+      if (primary.isEmpty) continue;
+      final low = primary.toLowerCase();
+      if (alb.cover.startsWith('http')) fallbackCoverByArtist.putIfAbsent(low, () => alb.cover);
+      if (seenArt.add(low)) rankedNames.add(primary);
+    }
+
+    final dzPicMap = <String, String>{
+      for (final a in dzArtists)
+        if (a.picture.startsWith('http')) a.name.trim().toLowerCase(): a.picture,
+    };
+
+    final covers = rankedNames.isNotEmpty
+        ? await fetchArtistCovers(rankedNames.take(12).toList())
+        : const <String, String>{};
 
     final artists = <KodaArtist>[];
-    for (int i = 0; i < artistSeeds.length; i++) {
-      final name = artistSeeds[i];
-      String pic = covers[name] ?? '';
-      if (!pic.startsWith('http') && i < trackBatches.length && trackBatches[i].isNotEmpty) {
-        pic = trackBatches[i].first.cover;
+    if (rankedNames.isNotEmpty) {
+      for (final name in rankedNames.take(12)) {
+        final low = name.toLowerCase();
+        String pic = covers[name] ?? covers[low] ?? dzPicMap[low] ?? fallbackCoverByArtist[low] ?? '';
+        artists.add(KodaArtist(
+          name: name,
+          picture: pic,
+          genre: isGlobal ? 'Global Chart' : 'Чарт RU',
+        ));
       }
-      artists.add(KodaArtist(
-        name: name,
-        picture: pic,
-        genre: isGlobal ? 'Global Chart' : 'Сцена RU',
-      ));
+    } else {
+      artists.addAll(dzArtists.take(12));
     }
 
-    final albums = <KodaAlbum>[];
-    final seenAlb = <String>{};
-    for (final t in tracks) {
-      final albName = t.album.trim().isNotEmpty ? t.album.trim() : t.title;
-      final k = '${t.primaryArtist.toLowerCase()}::${albName.toLowerCase()}';
-      if (t.cover.startsWith('http') && seenAlb.add(k)) {
-        albums.add(KodaAlbum(
-          dzId: 'ch_alb_${albums.length}_${t.id}',
-          title: albName,
-          artist: t.primaryArtist,
-          cover: t.cover,
-        ));
-        if (albums.length >= 12) break;
+    if (albums.isEmpty && tracks.isNotEmpty) {
+      final seenAlb = <String>{};
+      final derived = <KodaAlbum>[];
+      for (final t in tracks) {
+        final albName = t.album.trim().isNotEmpty ? t.album.trim() : t.title;
+        final k = '${t.primaryArtist.toLowerCase()}::${albName.toLowerCase()}';
+        if (t.cover.startsWith('http') && seenAlb.add(k)) {
+          derived.add(KodaAlbum(
+            dzId: 'ch_alb_${derived.length}_${t.id}',
+            title: albName,
+            artist: t.primaryArtist,
+            cover: t.cover,
+          ));
+          if (derived.length >= 12) break;
+        }
       }
+      albums = derived;
     }
 
     final playlists = buildEditorialPlaylists(isGlobal: isGlobal, sampleTracks: tracks);
 
     return KodaChartBundle(
       region: region,
-      tracks: tracks.take(20).toList(),
+      tracks: tracks.take(25).toList(),
       artists: artists,
-      albums: albums,
+      albums: albums.take(14).toList(),
       playlists: playlists,
     );
   }

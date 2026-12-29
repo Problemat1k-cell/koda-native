@@ -193,7 +193,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
     }
     if (state == AppLifecycleState.resumed) {
       final awayMs = _inactiveSince != null ? DateTime.now().difference(_inactiveSince!).inMilliseconds : 0;
-      final cameFromOutside = _wasBackgrounded || awayMs >= 120;
+      final cameFromOutside = _wasBackgrounded || awayMs >= 45;
       _wasBackgrounded = false;
       _inactiveSince = null;
 
@@ -212,7 +212,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
     if (now.difference(_lastAutoOpenAt).inMilliseconds < 1000) return;
     if (now.difference(_lastSystemActionAt).inMilliseconds < 1000) return;
     _lastAutoOpenAt = now;
-    Future.delayed(const Duration(milliseconds: 140), () {
+    Future.delayed(const Duration(milliseconds: 80), () {
       if (!mounted || _playerRouteActive || KodaPlayerScreen.isOpen) return;
       if (DateTime.now().difference(_lastSystemActionAt).inMilliseconds < 1000) return;
       if (widget.store.currentTrack != null) {

@@ -153,6 +153,9 @@ class KodaStore extends ChangeNotifier {
   final Set<String> _pendingLikeKeys = {};
   final Set<String> _pendingUnlikeKeys = {};
   String _syncedAccountToken = '';
+  int _googleAuthPendingUntilMs = 0;
+  final Map<String, int> _chartFetchedAtMs = {};
+  List<String> _livePopularQueries = const [];
   final Map<String, bool> _preferredUncensoredByTrack = {};
   String _lastNowPlayingSig = '';
   int _lastNowPlayingMs = 0;
@@ -241,6 +244,10 @@ class KodaStore extends ChangeNotifier {
   bool get loadingHomeDiscovery => _loadingHomeDiscovery;
   String get sceneRegion => _sceneRegion;
   List<KodaArtist> get currentScene => _sceneRegion == 'RU' ? _ruScene : _globalScene;
+  List<String> get trendingSearchQueries {
+    if (_livePopularQueries.isNotEmpty) return _livePopularQueries;
+    return _ruScene.take(8).map((a) => a.name).toList();
+  }
 
   List<KodaTrack> get queue => List.unmodifiable(_queue);
   int get queueIndex => _queueIndex;
@@ -252,9 +259,9 @@ class KodaStore extends ChangeNotifier {
   bool get hasLiveIslandSession =>
       _isPlaying ||
       _loadingTrack ||
-      (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 60000);
+      (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '5.9.1';
+  static const String appVersion = '5.9.2';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -2301,10 +2308,53 @@ class KodaStore extends ChangeNotifier {
     unawaited(_syncNativeWidget());
   }
 
-  // ==================== CHARTS, SCENE, SEARCH HISTORY & SLEEP TIMER ====================
-  Future<void> loadChart(String region) async {
+  // ==================== CHARTS, LIVE SCENE, LIVE POPULAR SEARCH & SLEEP TIMER ====================
+  void _syncLiveSceneAndPopular(String region, KodaChartBundle bundle) {
+    if (bundle.artists.isNotEmpty) {
+      final nextScene = bundle.artists.take(12).map((a) {
+        final low = a.name.trim().toLowerCase();
+        if (a.picture.startsWith('http')) {
+          _artistPics.putIfAbsent(low, () => a.picture);
+          return a;
+        }
+        final cached = _artistPics[low];
+        return (cached != null && cached.startsWith('http')) ? a.copyWith(picture: cached) : a;
+      }).toList();
+      if (region == 'GLOBAL') {
+        _globalScene = nextScene;
+      } else {
+        _ruScene = nextScene;
+      }
+    }
+
+    if (region == 'RU' && (bundle.artists.isNotEmpty || bundle.tracks.isNotEmpty)) {
+      final queries = <String>[];
+      final seen = <String>{};
+      for (final a in bundle.artists.take(6)) {
+        final name = a.name.trim();
+        if (name.length >= 2 && seen.add(name.toLowerCase())) {
+          queries.add(name);
+        }
+      }
+      for (final t in bundle.tracks.take(10)) {
+        if (queries.length >= 10) break;
+        final title = t.title.trim();
+        if (title.length >= 3 && title.length <= 26 && seen.add(title.toLowerCase())) {
+          queries.add(title);
+        }
+      }
+      if (queries.length >= 4) {
+        _livePopularQueries = queries;
+      }
+    }
+  }
+
+  Future<void> loadChart(String region, {bool force = false}) async {
     _chartRegion = region;
-    if (_chartBundles[region] != null && !_chartBundles[region]!.isEmpty) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final lastMs = _chartFetchedAtMs[region] ?? 0;
+    final isFresh = (nowMs - lastMs) < 30 * 60 * 1000;
+    if (!force && isFresh && _chartBundles[region] != null && !_chartBundles[region]!.isEmpty) {
       notifyListeners();
       return;
     }
@@ -2312,11 +2362,20 @@ class KodaStore extends ChangeNotifier {
     notifyListeners();
     try {
       final bundle = await api.fetchChartBundle(region);
-      _chartBundles[region] = bundle;
-      _charts[region] = bundle.tracks;
+      if (!bundle.isEmpty) {
+        _chartBundles[region] = bundle;
+        _charts[region] = bundle.tracks;
+        _chartFetchedAtMs[region] = DateTime.now().millisecondsSinceEpoch;
+        _syncLiveSceneAndPopular(region, bundle);
+        unawaited(_refreshSceneCovers());
+      }
     } catch (_) {
       try {
-        _charts[region] = await api.fetchChartTracks(region);
+        final fallback = await api.fetchChartTracks(region);
+        if (fallback.isNotEmpty) {
+          _charts[region] = fallback;
+          _chartFetchedAtMs[region] = DateTime.now().millisecondsSinceEpoch;
+        }
       } catch (_) {}
     }
     _loadingChart = false;
@@ -2391,7 +2450,20 @@ class KodaStore extends ChangeNotifier {
     hapticSelection();
     _sceneRegion = region;
     notifyListeners();
-    unawaited(_refreshSceneCovers());
+    if (_chartBundles[region] == null || _chartBundles[region]!.isEmpty) {
+      unawaited(api.fetchChartBundle(region).then((bundle) {
+        if (!bundle.isEmpty) {
+          _chartBundles[region] = bundle;
+          _charts[region] = bundle.tracks;
+          _chartFetchedAtMs[region] = DateTime.now().millisecondsSinceEpoch;
+          _syncLiveSceneAndPopular(region, bundle);
+          unawaited(_refreshSceneCovers());
+          notifyListeners();
+        }
+      }));
+    } else {
+      unawaited(_refreshSceneCovers());
+    }
   }
 
   void _applyCachedScenePics() {
@@ -2646,23 +2718,33 @@ class KodaStore extends ChangeNotifier {
   }
 
   // ==================== AUTH (TELEGRAM + GOOGLE), CLOUD SYNC, FRIENDS, ARTISTS & ADMIN ====================
+  static final RegExp _sessionTokenRe = RegExp(r'^[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}$');
+
   Future<void> startGoogleLogin() async {
     hapticLight();
     final url = Uri.tryParse(api.googleAuthUrl);
-    if (url == null) return;
+    if (url == null || url.scheme.toLowerCase() != 'https') return;
+    _googleAuthPendingUntilMs = DateTime.now().millisecondsSinceEpoch + 5 * 60 * 1000;
     final ok = await launchUrl(url, mode: LaunchMode.externalApplication);
     if (!ok) {
+      _googleAuthPendingUntilMs = 0;
       showToast('Не удалось открыть браузер для входа через Google');
     }
   }
 
   Future<String?> loginWithSessionToken(String rawToken, {String providerLabel = 'Google'}) async {
     final token = rawToken.trim();
-    if (token.length < 10) {
+    if (!_sessionTokenRe.hasMatch(token)) {
       const msg = 'Недействительный токен авторизации';
       showToast(msg);
       return msg;
     }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (_sessionToken.isNotEmpty && nowMs > _googleAuthPendingUntilMs) {
+      showToast('Вход по внешней ссылке отклонён: сначала выйдите из текущего аккаунта');
+      return 'Account swap blocked';
+    }
+    _googleAuthPendingUntilMs = 0;
     showToast('Подтверждаем вход через $providerLabel...');
     final check = await api.fetchLibrary(token);
     if (check == null) {
@@ -2962,7 +3044,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '5.9.1',
+        'version': '5.9.2',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),

@@ -376,10 +376,10 @@ class _KodaSettingsCustomizationScreenState extends State<KodaSettingsCustomizat
             onPressed: () {
               final url = ctrl.text.trim();
               Navigator.pop(ctx);
-              if (url.startsWith('http://') || url.startsWith('https://')) {
+              if (url.startsWith('https://') && KodaGateway.safeExternalUri(url) != null) {
                 _assignMedia(target, url);
               } else {
-                widget.store.showToast('Укажите корректную ссылку https://...');
+                widget.store.showToast('Укажите защищённую ссылку https://...');
               }
             },
             child: Text('Применить', style: KodaType.caption(p.lime, size: 14, weight: FontWeight.w700)),
@@ -1413,7 +1413,14 @@ class _KodaSettingsProxyScreenState extends State<KodaSettingsProxyScreen> {
                           controller: _proxyCtrl,
                           keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
                           style: KodaType.monoStyle(p.text, size: 12.5),
-                          onSubmitted: (v) => widget.store.updateSettings(s.copyWith(customProxyUrl: v.trim())),
+                          onSubmitted: (v) {
+                            final clean = v.trim();
+                            if (clean.isNotEmpty && !KodaGateway.isSafeHttpsOrigin(clean)) {
+                              widget.store.showToast('Только защищённый HTTPS-адрес (https://...)');
+                              return;
+                            }
+                            widget.store.updateSettings(s.copyWith(customProxyUrl: clean));
+                          },
                           decoration: InputDecoration(
                             hintText: 'https://stream.yourdomain.ru',
                             hintStyle: KodaType.monoStyle(p.text3, size: 12),
@@ -1430,7 +1437,12 @@ class _KodaSettingsProxyScreenState extends State<KodaSettingsProxyScreen> {
                         height: 38,
                         active: true,
                         onTap: () {
-                          widget.store.updateSettings(s.copyWith(customProxyUrl: _proxyCtrl.text.trim()));
+                          final clean = _proxyCtrl.text.trim();
+                          if (clean.isNotEmpty && !KodaGateway.isSafeHttpsOrigin(clean)) {
+                            widget.store.showToast('Только защищённый HTTPS-адрес (https://...)');
+                            return;
+                          }
+                          widget.store.updateSettings(s.copyWith(customProxyUrl: clean));
                           widget.store.showToast('Адрес шлюза сохранён');
                         },
                       ),

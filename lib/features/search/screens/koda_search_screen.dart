@@ -32,16 +32,13 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
   KodaSearchResult? _result;
   int _seq = 0;
 
-  static const _popular = [
-    'вышел покурить',
-    'Kai Angel',
-    'madk1d',
-    'CUPSIZE',
-    '9mice',
-    'FORTUNA 812',
-    'Playboi Carti',
-    'Скриптонит',
-  ];
+  @override
+  void initState() {
+    super.initState();
+    if (widget.store.currentChartBundle == null || widget.store.currentChartBundle!.isEmpty) {
+      unawaited(widget.store.loadChart(widget.store.chartRegion));
+    }
+  }
 
   @override
   void dispose() {
@@ -506,7 +503,7 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: _popular.map((q) {
+                children: store.trendingSearchQueries.map((q) {
                   return KodaTapScale(
                     scale: 0.94,
                     onTap: () {
