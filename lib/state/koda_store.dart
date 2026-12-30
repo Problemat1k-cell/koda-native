@@ -1830,7 +1830,7 @@ class KodaStore extends ChangeNotifier {
       if (_queueIndex + 1 >= _queue.length) return;
       final nextTr = _queue[_queueIndex + 1];
       final wantDualDeck = _settings.gaplessPlayback || _settings.crossfadeSec > 0;
-      final localPath = offline.localPathFor(nextTr.trackKey);
+      final localPath = offline.localFilePath(nextTr.trackKey);
       if (localPath != null) {
         if (wantDualDeck && seq == _playSeq) {
           unawaited(audio.prepareNextDeck(trackKey: nextTr.trackKey, localFilePath: localPath));
@@ -3550,7 +3550,7 @@ class KodaStore extends ChangeNotifier {
     final qSlice = _queue.isNotEmpty
         ? _queue.skip((_queueIndex - 1).clamp(0, _queue.length)).take(20).toList()
         : (cur != null ? [cur] : const <KodaTrack>[]);
-    final relIdx = cur != null ? qSlice.indexWhere((t) => t.trackKey == cur.trackKey).clamp(0, max(0, qSlice.length - 1)) : 0;
+    final int relIdx = cur != null ? qSlice.indexWhere((t) => t.trackKey == cur.trackKey).clamp(0, max<int>(0, qSlice.length - 1)).toInt() : 0;
     final res = await api.jamCreate(
       _sessionToken,
       title: title,
@@ -3613,7 +3613,7 @@ class KodaStore extends ChangeNotifier {
     final cur = currentTrack;
     final start = (_queueIndex - 1).clamp(0, _queue.length);
     final slice = _queue.skip(start).take(20).toList();
-    final relIdx = (_queueIndex - start).clamp(0, max(0, slice.length - 1));
+    final int relIdx = (_queueIndex - start).clamp(0, max<int>(0, slice.length - 1)).toInt();
     final updated = await api.jamSync(
       _sessionToken,
       code: jam.code,
