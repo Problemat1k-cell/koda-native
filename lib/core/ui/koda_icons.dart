@@ -956,3 +956,22 @@ class _KodaIconPainter extends CustomPainter {
   bool shouldRepaint(covariant _KodaIconPainter old) =>
       old.icon != icon || old.color != color || old.strokeWidth != strokeWidth || old.filled != filled;
 }
+
+class KodaExplicitBadge extends StatelessWidget {
+  final bool uncensored;
+  const KodaExplicitBadge({super.key, this.uncensored = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = KodaPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.2),
+      decoration: BoxDecoration(
+        color: uncensored ? p.lime.withValues(alpha: 0.16) : p.surface3,
+        borderRadius: BorderRadius.circular(4),
+        border: uncensored ? Border.all(color: p.lime.withValues(alpha: 0.45), width: 0.8) : null,
+      ),
+      child: Text('E', style: KodaType.monoStyle(uncensored ? p.lime : p.text2, size: 9, weight: FontWeight.w700)),
+    );
+  }
+}
