@@ -375,7 +375,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
           ],
 
           // ==================== ГРУППА 1: ПРОФИЛЬ ====================
-          const KodaSettingsGroupLabel('Профиль'),
+          const KodaSettingsGroupLabel('Профиль и общение'),
           KodaCard(
             radius: 20,
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -396,13 +396,13 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.chartBar,
-                  title: 'Статистика',
+                  title: 'Статистика и итоги',
                   onTap: () => _push(KodaStatsScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.users,
-                  title: 'Сообщество',
+                  title: 'Сообщество и чаты',
                   onTap: () => _push(KodaCommunityScreen(store: store)),
                 ),
               ],
@@ -410,7 +410,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
           ),
 
           // ==================== ГРУППА 2: ПРИЛОЖЕНИЕ ====================
-          const KodaSettingsGroupLabel('Приложение'),
+          const KodaSettingsGroupLabel('Звук, сеть и система'),
           KodaCard(
             radius: 20,
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -437,8 +437,12 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.proxy,
-                  title: 'Прокси',
-                  valueText: s.proxyMode == 'off' ? null : (s.proxyMode == 'builtin' ? 'Вкл' : 'Свой'),
+                  title: 'Сеть и VLESS',
+                  valueText: s.localProxyHost.isNotEmpty
+                      ? 'Локальный'
+                      : (s.vlessKey.isNotEmpty
+                          ? 'VLESS'
+                          : (s.proxyMode == 'off' ? null : (s.proxyMode == 'builtin' ? 'Шлюз' : 'Свой'))),
                   onTap: () => _push(KodaSettingsProxyScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
@@ -462,7 +466,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
           ),
 
           // ==================== ГРУППА 3: ИНТЕРФЕЙС ====================
-          const KodaSettingsGroupLabel('Интерфейс'),
+          const KodaSettingsGroupLabel('Оформление'),
           KodaCard(
             radius: 20,
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -525,7 +529,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Text(
-                  'KODA 6.2.0',
+                  'KODA 6.3.0',
                   style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8),
                 ),
               ),

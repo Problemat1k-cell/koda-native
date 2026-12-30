@@ -840,6 +840,12 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                                             return GestureDetector(
                                               key: _lineKeys[idx],
                                               behavior: HitTestBehavior.opaque,
+                                              onLongPress: (!_quoteMode && widget.store.inJam)
+                                                  ? () {
+                                                      widget.store.sendJamReaction(lyricLine: line.text);
+                                                      widget.store.showToast('Импульс отправлен в Jam');
+                                                    }
+                                                  : null,
                                               onTap: _quoteMode
                                                   ? () {
                                                       widget.store.hapticSelection();

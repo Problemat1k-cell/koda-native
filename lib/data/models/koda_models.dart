@@ -1459,7 +1459,10 @@ class KodaSettings {
   // Proxy & SoundCloud
   final String proxyMode; // 'off' | 'builtin' | 'custom'
   final String customProxyUrl;
+  final String vlessKey;
+  final String localProxyHost;
   final bool proxyCovers;
+  final bool waveNoRepeatsWeek;
   final String scClientIdOverride;
 
   const KodaSettings({
@@ -1547,7 +1550,10 @@ class KodaSettings {
     this.allowListenTogether = true,
     this.proxyMode = 'builtin',
     this.customProxyUrl = '',
+    this.vlessKey = '',
+    this.localProxyHost = '',
     this.proxyCovers = true,
+    this.waveNoRepeatsWeek = false,
     this.scClientIdOverride = '',
   });
 
@@ -1645,7 +1651,10 @@ class KodaSettings {
     bool? allowListenTogether,
     String? proxyMode,
     String? customProxyUrl,
+    String? vlessKey,
+    String? localProxyHost,
     bool? proxyCovers,
+    bool? waveNoRepeatsWeek,
     String? scClientIdOverride,
   }) {
     return KodaSettings(
@@ -1733,7 +1742,10 @@ class KodaSettings {
       allowListenTogether: allowListenTogether ?? this.allowListenTogether,
       proxyMode: proxyMode ?? this.proxyMode,
       customProxyUrl: customProxyUrl ?? this.customProxyUrl,
+      vlessKey: vlessKey ?? this.vlessKey,
+      localProxyHost: localProxyHost ?? this.localProxyHost,
       proxyCovers: proxyCovers ?? this.proxyCovers,
+      waveNoRepeatsWeek: waveNoRepeatsWeek ?? this.waveNoRepeatsWeek,
       scClientIdOverride: scClientIdOverride ?? this.scClientIdOverride,
     );
   }
@@ -1845,6 +1857,9 @@ class KodaSettings {
             ? 'builtin'
             : (j['proxyMode'] ?? 'builtin').toString(),
         customProxyUrl: (j['customProxyUrl'] ?? '').toString(),
+        vlessKey: (j['vlessKey'] ?? '').toString(),
+        localProxyHost: (j['localProxyHost'] ?? '').toString(),
+        waveNoRepeatsWeek: j['waveNoRepeatsWeek'] == true,
         proxyCovers: (j['proxyMigratedV59'] != true && (j['proxyMode'] == null || j['proxyMode'] == 'off'))
             ? true
             : j['proxyCovers'] != false,
@@ -1937,6 +1952,9 @@ class KodaSettings {
         'allowListenTogether': allowListenTogether,
         'proxyMode': proxyMode,
         'customProxyUrl': customProxyUrl,
+        'vlessKey': vlessKey,
+        'localProxyHost': localProxyHost,
+        'waveNoRepeatsWeek': waveNoRepeatsWeek,
         'proxyCovers': proxyCovers,
         'proxyMigratedV59': true,
         'scClientIdOverride': scClientIdOverride,
@@ -1970,11 +1988,41 @@ class KodaJamMember {
       );
 }
 
+class KodaJamReaction {
+  final String id;
+  final int senderTgId;
+  final String senderName;
+  final String colorHex;
+  final String lyricLine;
+  final int ts;
+
+  const KodaJamReaction({
+    required this.id,
+    required this.senderTgId,
+    required this.senderName,
+    this.colorHex = '#C5FB06',
+    this.lyricLine = '',
+    this.ts = 0,
+  });
+
+  factory KodaJamReaction.fromJson(Map<String, dynamic> j) => KodaJamReaction(
+        id: (j['id'] ?? '').toString(),
+        senderTgId: (j['sender_tg_id'] is num) ? (j['sender_tg_id'] as num).toInt() : 0,
+        senderName: (j['sender_name'] ?? 'Друг').toString(),
+        colorHex: (j['color_hex'] ?? '#C5FB06').toString(),
+        lyricLine: (j['lyric_line'] ?? '').toString(),
+        ts: (j['ts'] is num) ? (j['ts'] as num).toInt() : 0,
+      );
+}
+
 class KodaJamRoom {
   final String code;
   final int hostTgId;
   final String hostName;
+  final String hostAvatar;
   final String title;
+  final bool isPublic;
+  final int maxMembers;
   final KodaTrack? track;
   final List<KodaTrack> queue;
   final int queueIndex;
@@ -1982,13 +2030,17 @@ class KodaJamRoom {
   final bool isPlaying;
   final int rev;
   final int updatedAtMs;
+  final KodaJamReaction? lastReaction;
   final List<KodaJamMember> members;
 
   const KodaJamRoom({
     required this.code,
     required this.hostTgId,
     required this.hostName,
+    this.hostAvatar = '',
     required this.title,
+    this.isPublic = false,
+    this.maxMembers = 8,
     this.track,
     this.queue = const [],
     this.queueIndex = 0,
@@ -1996,6 +2048,7 @@ class KodaJamRoom {
     this.isPlaying = false,
     this.rev = 1,
     this.updatedAtMs = 0,
+    this.lastReaction,
     this.members = const [],
   });
 
@@ -2016,11 +2069,15 @@ class KodaJamRoom {
         if (raw is Map) mems.add(KodaJamMember.fromJson(Map<String, dynamic>.from(raw)));
       }
     }
+    final lr = j['last_reaction'] is Map ? KodaJamReaction.fromJson(Map<String, dynamic>.from(j['last_reaction'] as Map)) : null;
     return KodaJamRoom(
       code: (j['code'] ?? '').toString(),
       hostTgId: (j['host_tg_id'] is num) ? (j['host_tg_id'] as num).toInt() : 0,
       hostName: (j['host_name'] ?? 'Слушатель KODA').toString(),
+      hostAvatar: (j['host_avatar'] ?? '').toString(),
       title: (j['title'] ?? 'Совместный эфир').toString(),
+      isPublic: j['is_public'] == true,
+      maxMembers: (j['max_members'] is num) ? (j['max_members'] as num).toInt() : 8,
       track: tr,
       queue: q,
       queueIndex: (j['queue_index'] is num) ? (j['queue_index'] as num).toInt() : 0,
@@ -2028,9 +2085,146 @@ class KodaJamRoom {
       isPlaying: j['is_playing'] == true,
       rev: (j['rev'] is num) ? (j['rev'] as num).toInt() : 1,
       updatedAtMs: (j['updated_at'] is num) ? (j['updated_at'] as num).toInt() : 0,
+      lastReaction: lr,
       members: mems,
     );
   }
+}
+
+class KodaNewsPost {
+  final String id;
+  final String title;
+  final String text;
+  final String tag;
+  final KodaTrack? track;
+  final int createdAtMs;
+
+  const KodaNewsPost({
+    required this.id,
+    required this.title,
+    required this.text,
+    this.tag = 'KODA',
+    this.track,
+    this.createdAtMs = 0,
+  });
+
+  factory KodaNewsPost.fromJson(Map<String, dynamic> j) => KodaNewsPost(
+        id: (j['id'] ?? '').toString(),
+        title: (j['title'] ?? 'Новости KODA').toString(),
+        text: (j['text'] ?? '').toString(),
+        tag: (j['tag'] ?? 'KODA').toString(),
+        track: j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : null,
+        createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
+      );
+}
+
+class KodaChatMessage {
+  final String id;
+  final int senderTgId;
+  final String senderName;
+  final String avatarUrl;
+  final bool isAdmin;
+  final String text;
+  final KodaTrack? track;
+  final int createdAtMs;
+
+  const KodaChatMessage({
+    required this.id,
+    required this.senderTgId,
+    required this.senderName,
+    this.avatarUrl = '',
+    this.isAdmin = false,
+    required this.text,
+    this.track,
+    this.createdAtMs = 0,
+  });
+
+  factory KodaChatMessage.fromJson(Map<String, dynamic> j) => KodaChatMessage(
+        id: (j['id'] ?? '').toString(),
+        senderTgId: (j['sender_tg_id'] is num) ? (j['sender_tg_id'] as num).toInt() : 0,
+        senderName: (j['sender_name'] ?? 'Слушатель').toString(),
+        avatarUrl: (j['avatar_url'] ?? '').toString(),
+        isAdmin: j['is_admin'] == true,
+        text: (j['text'] ?? '').toString(),
+        track: j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : null,
+        createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
+      );
+}
+
+class KodaDmThread {
+  final int peerTgId;
+  final String peerName;
+  final String peerUsername;
+  final String peerAvatar;
+  final String lastText;
+  final int lastSenderTgId;
+  final int updatedAtMs;
+
+  const KodaDmThread({
+    required this.peerTgId,
+    required this.peerName,
+    this.peerUsername = '',
+    this.peerAvatar = '',
+    this.lastText = '',
+    this.lastSenderTgId = 0,
+    this.updatedAtMs = 0,
+  });
+
+  factory KodaDmThread.fromJson(Map<String, dynamic> j) => KodaDmThread(
+        peerTgId: (j['peer_tg_id'] is num) ? (j['peer_tg_id'] as num).toInt() : 0,
+        peerName: (j['peer_name'] ?? 'Друг').toString(),
+        peerUsername: (j['peer_username'] ?? '').toString(),
+        peerAvatar: (j['peer_avatar'] ?? '').toString(),
+        lastText: (j['last_text'] ?? '').toString(),
+        lastSenderTgId: (j['last_sender_tg_id'] is num) ? (j['last_sender_tg_id'] as num).toInt() : 0,
+        updatedAtMs: (j['updated_at'] is num) ? (j['updated_at'] as num).toInt() : 0,
+      );
+}
+
+class KodaMomentBookmark {
+  final String trackKey;
+  final int positionSec;
+  final String label;
+  final int createdAtMs;
+
+  const KodaMomentBookmark({
+    required this.trackKey,
+    required this.positionSec,
+    required this.label,
+    required this.createdAtMs,
+  });
+
+  factory KodaMomentBookmark.fromJson(Map<String, dynamic> j) => KodaMomentBookmark(
+        trackKey: (j['trackKey'] ?? '').toString(),
+        positionSec: (j['positionSec'] is num) ? (j['positionSec'] as num).toInt() : 0,
+        label: (j['label'] ?? 'Момент').toString(),
+        createdAtMs: (j['createdAtMs'] is num) ? (j['createdAtMs'] as num).toInt() : 0,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'trackKey': trackKey,
+        'positionSec': positionSec,
+        'label': label,
+        'createdAtMs': createdAtMs,
+      };
+}
+
+class KodaDailyVinyl {
+  final String dateKey;
+  final String dayLabel;
+  final KodaTrack topTrack;
+  final int totalMinutes;
+  final int tracksCount;
+  final int accentArgb;
+
+  const KodaDailyVinyl({
+    required this.dateKey,
+    required this.dayLabel,
+    required this.topTrack,
+    required this.totalMinutes,
+    required this.tracksCount,
+    required this.accentArgb,
+  });
 }
 
 class KodaHandoffSnapshot {

@@ -1,7 +1,7 @@
 name: koda_native
-description: KODA Music v6.2.0 — Live Dot-Matrix Mini-Player, End-of-Month Recap Soundtrack, Release Radar & QR Profile Card
+description: KODA Music v6.3.0 — Instant Cold Start, Jam v2 & Reactions, Friends DM, Admin News, Player Redesign, Yandex-Style Recap & VLESS
 publish_to: 'none'
-version: 6.2.0+620
+version: 6.3.0+630
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

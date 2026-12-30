@@ -10,6 +10,8 @@ import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
 import '../../player/widgets/koda_mini_player.dart';
 import '../../player/widgets/koda_track_sheets.dart';
+import '../../social/screens/koda_blind_quiz_screen.dart';
+import '../../social/screens/koda_dm_chat_screen.dart';
 import '../../social/widgets/koda_jam_sheet.dart';
 
 class KodaFriendProfileScreen extends StatefulWidget {
@@ -212,26 +214,16 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                               Expanded(
                                 child: KodaTapScale(
                                   scale: 0.96,
-                                  onTap: (d == null || _creatingBlend)
-                                      ? null
-                                      : () async {
-                                          setState(() => _creatingBlend = true);
-                                          final pl = await widget.store.createBlendWithFriend(d);
-                                          if (!context.mounted) return;
-                                          setState(() => _creatingBlend = false);
-                                          Navigator.of(context).push(
-                                            MaterialPageRoute<void>(
-                                              builder: (_) => KodaPlaylistScreen(
-                                                title: pl.title,
-                                                subtitle: 'Общий плейлист на двоих',
-                                                cover: pl.cover,
-                                                initialTracks: pl.tracks,
-                                                store: widget.store,
-                                                onOpenArtist: widget.onOpenArtist,
-                                              ),
-                                            ),
-                                          );
-                                        },
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => KodaDmChatScreen(
+                                        store: widget.store,
+                                        friendTgId: friend.tgId,
+                                        friendName: friend.displayName,
+                                        friendAvatar: friend.avatarUrl,
+                                      ),
+                                    ),
+                                  ),
                                   child: Container(
                                     height: 42,
                                     decoration: BoxDecoration(
@@ -242,18 +234,15 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                                     child: Row(
                                       mainAxisAlignment: MainAxisAlignment.center,
                                       children: [
-                                        if (_creatingBlend)
-                                          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: p.lime))
-                                        else
-                                          KodaVectorIcon(KodaIcon.sparkles, size: 15, color: p.lime),
-                                        const SizedBox(width: 7),
-                                        Text('Blend на двоих', style: KodaType.caption(p.text, size: 13, weight: FontWeight.w700)),
+                                        KodaVectorIcon(KodaIcon.chat, size: 15, color: p.text),
+                                        const SizedBox(width: 6),
+                                        Text('Написать', style: KodaType.caption(p.text, size: 13, weight: FontWeight.w700)),
                                       ],
                                     ),
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 8),
                               Expanded(
                                 child: KodaTapScale(
                                   scale: 0.96,
@@ -280,7 +269,7 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                                       mainAxisAlignment: MainAxisAlignment.center,
                                       children: [
                                         KodaVectorIcon(KodaIcon.rooms, size: 15, color: p.lime),
-                                        const SizedBox(width: 7),
+                                        const SizedBox(width: 6),
                                         Text('Эфир Jam', style: KodaType.caption(p.lime, size: 13, weight: FontWeight.w700)),
                                       ],
                                     ),
@@ -289,6 +278,152 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                               ),
                             ],
                           ),
+                          if (isFr && d != null) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: KodaTapScale(
+                                    scale: 0.96,
+                                    onTap: _creatingBlend
+                                        ? null
+                                        : () async {
+                                            setState(() => _creatingBlend = true);
+                                            final pl = await widget.store.createBlendWithFriend(d, saveImmediately: false);
+                                            if (!context.mounted) return;
+                                            setState(() => _creatingBlend = false);
+                                            Navigator.of(context).push(
+                                              MaterialPageRoute<void>(
+                                                builder: (_) => KodaPlaylistScreen(
+                                                  title: pl.title,
+                                                  subtitle: 'Общий микс на двоих · нажмите «В плейлисты», чтобы сохранить',
+                                                  cover: pl.cover,
+                                                  initialTracks: pl.tracks,
+                                                  store: widget.store,
+                                                  saveablePlaylist: pl,
+                                                  onOpenArtist: widget.onOpenArtist,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                    child: Container(
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: p.surface2,
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: p.border, width: 0.8),
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          if (_creatingBlend)
+                                            SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: p.lime))
+                                          else
+                                            KodaVectorIcon(KodaIcon.sparkles, size: 14, color: p.lime),
+                                          const SizedBox(width: 6),
+                                          Text('Blend на двоих', style: KodaType.caption(p.text, size: 12.5, weight: FontWeight.w700)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: KodaTapScale(
+                                    scale: 0.96,
+                                    onTap: () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => KodaBlindQuizScreen(
+                                          store: widget.store,
+                                          pool: [...d.recentLikes, ...widget.store.likes],
+                                          title: 'Тест вкуса · ${friend.displayName}',
+                                        ),
+                                      ),
+                                    ),
+                                    child: Container(
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: p.surface2,
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: p.border, width: 0.8),
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          KodaVectorIcon(KodaIcon.trophy, size: 14, color: p.lime),
+                                          const SizedBox(width: 6),
+                                          Text('Слепой тест', style: KodaType.caption(p.text, size: 12.5, weight: FontWeight.w700)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Builder(
+                              builder: (_) {
+                                final myArts = widget.store.favoriteArtists.map((a) => a.name).toSet();
+                                final myArtsLow = myArts.map((a) => a.toLowerCase()).toSet();
+                                final frArts = d.favoriteArtists.map((a) => a.name).toList();
+                                final frArtsLow = frArts.map((a) => a.toLowerCase()).toSet();
+                                final uniqueForFriend = frArts.where((a) => !myArtsLow.contains(a.toLowerCase())).take(2).toList();
+                                final uniqueForMe = myArts.where((a) => !frArtsLow.contains(a.toLowerCase())).take(2).toList();
+                                KodaTrack? bridgeTrack;
+                                for (final ft in d.recentLikes) {
+                                  if (myArtsLow.contains(ft.primaryArtist.toLowerCase())) {
+                                    bridgeTrack = ft;
+                                    break;
+                                  }
+                                }
+                                bridgeTrack ??= d.recentLikes.isNotEmpty ? d.recentLikes.first : null;
+                                final bt = bridgeTrack;
+                                if (bt == null && uniqueForFriend.isEmpty) return const SizedBox.shrink();
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: KodaCard(
+                                    radius: 18,
+                                    padding: const EdgeInsets.all(13),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text('РАДАР ВКУСА', style: KodaType.monoStyle(p.lime, size: 10, weight: FontWeight.w800, spacing: 1.4)),
+                                        if (bt != null) ...[
+                                          const SizedBox(height: 8),
+                                          KodaTapScale(
+                                            scale: 0.98,
+                                            onTap: () => widget.store.playTracks([bt], 0, contextLabel: 'Трек-мост'),
+                                            child: Row(
+                                              children: [
+                                                KodaCoverArt(url: bt.cover, size: 40, radius: 9),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text('Трек-мост для вас двоих', style: KodaType.caption(p.text3, size: 11)),
+                                                      Text('${bt.primaryArtist} — ${bt.title}', maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 13.5)),
+                                                    ],
+                                                  ),
+                                                ),
+                                                KodaVectorIcon(KodaIcon.play, size: 16, color: p.lime),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                        if (uniqueForFriend.isNotEmpty || uniqueForMe.isNotEmpty) ...[
+                                          const SizedBox(height: 10),
+                                          Text(
+                                            'Открытия друг для друга: ${[...uniqueForFriend, ...uniqueForMe].join(' · ')}',
+                                            style: KodaType.caption(p.text2, size: 12),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
 
                           if (np != null && np.isFresh) ...[
                             const SizedBox(height: 14),

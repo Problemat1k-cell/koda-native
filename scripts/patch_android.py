@@ -175,8 +175,12 @@ class MainActivity : AudioServiceActivity() {
                     result.success(ok)
                 }
                 "recordAudioSnippet" -> {
-                    val durationMs = (call.argument<Int>("durationMs") ?: 5500).coerceIn(2500, 8000)
+                    val durationMs = (call.argument<Int>("durationMs") ?: 6500).coerceIn(2500, 9000)
                     recordSnippetForRecognition(durationMs, result)
+                }
+                "cancelAudioRecording" -> {
+                    cancelActiveMediaRecording()
+                    result.success(true)
                 }
                 "updateWidget" -> {
                     val title = call.argument<String>("title") ?: "Моя волна"
@@ -307,7 +311,28 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private var pendingRecordResult: MethodChannel.Result? = null
-    private var pendingRecordDurationMs: Int = 5500
+    private var pendingRecordDurationMs: Int = 6500
+    private var activeMediaRecorder: MediaRecorder? = null
+    private var activeRecordHandler: Handler? = null
+    private var activeRecordRunnable: Runnable? = null
+    private var activeRecordCb: MethodChannel.Result? = null
+
+    private fun cancelActiveMediaRecording() {
+        activeRecordRunnable?.let { activeRecordHandler?.removeCallbacks(it) }
+        activeRecordRunnable = null
+        try {
+            activeMediaRecorder?.stop()
+        } catch (_: Throwable) {}
+        try {
+            activeMediaRecorder?.release()
+        } catch (_: Throwable) {}
+        activeMediaRecorder = null
+        val cb = activeRecordCb
+        activeRecordCb = null
+        if (cb != null) {
+            cb.success(mapOf("cancelled" to true))
+        }
+    }
 
     private fun recordSnippetForRecognition(durationMs: Int, result: MethodChannel.Result) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -344,15 +369,24 @@ class MainActivity : AudioServiceActivity() {
             } else {
                 MediaRecorder()
             }
+            cancelActiveMediaRecording()
             rec.setAudioSource(MediaRecorder.AudioSource.MIC)
             rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            rec.setAudioSamplingRate(22050)
-            rec.setAudioEncodingBitRate(48000)
+            rec.setAudioSamplingRate(44100)
+            rec.setAudioEncodingBitRate(96000)
             rec.setOutputFile(outFile.absolutePath)
             rec.prepare()
             rec.start()
-            Handler(Looper.getMainLooper()).postDelayed({
+            activeMediaRecorder = rec
+            activeRecordCb = result
+            val h = Handler(Looper.getMainLooper())
+            val run = Runnable {
+                if (activeMediaRecorder !== rec) return@Runnable
+                activeMediaRecorder = null
+                activeRecordRunnable = null
+                val cb = activeRecordCb
+                activeRecordCb = null
                 try {
                     rec.stop()
                 } catch (_: Throwable) {}
@@ -363,20 +397,24 @@ class MainActivity : AudioServiceActivity() {
                     val bytes = outFile.readBytes()
                     outFile.delete()
                     if (bytes.isNotEmpty()) {
-                        result.success(mapOf("base64" to Base64.encodeToString(bytes, Base64.NO_WRAP)))
+                        cb?.success(mapOf("base64" to Base64.encodeToString(bytes, Base64.NO_WRAP)))
                     } else {
-                        result.success(mapOf("error" to "Пустая запись с микрофона"))
+                        cb?.success(mapOf("error" to "Пустая запись с микрофона"))
                     }
                 } catch (_: Throwable) {
-                    result.success(mapOf("error" to "Не удалось прочитать запись"))
+                    cb?.success(mapOf("error" to "Не удалось прочитать запись"))
                 }
-            }, durationMs.toLong())
+            }
+            activeRecordHandler = h
+            activeRecordRunnable = run
+            h.postDelayed(run, durationMs.toLong())
         } catch (_: Throwable) {
             result.success(mapOf("error" to "Не удалось запустить запись с микрофона"))
         }
     }
 
     override fun onDestroy() {
+        cancelActiveMediaRecording()
         systemChannel = null
         releaseFx()
         super.onDestroy()

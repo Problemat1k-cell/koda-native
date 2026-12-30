@@ -59,23 +59,34 @@ class KodaSecureStorage {
     }
   }
 
-  /// Records a short compressed AAC/M4A audio snippet (~5.5s) for music recognition and returns base64 + optional error.
-  static Future<({String? audioBase64, String? error})> recordAudioSnippet({int durationMs = 5500}) async {
+  /// Cancels an active native microphone recording immediately and restores playback session.
+  static Future<void> cancelAudioRecording() async {
+    if (!isSupported) return;
+    try {
+      await _ch.invokeMethod<bool>('cancelAudioRecording');
+    } catch (_) {}
+  }
+
+  /// Records a crisp 44.1kHz AAC/M4A audio snippet (~6.5s) for music recognition.
+  static Future<({String? audioBase64, String? error, bool cancelled})> recordAudioSnippet({int durationMs = 6500}) async {
     if (!isSupported) {
-      return (audioBase64: null, error: 'Запись с микрофона поддерживается на iOS и Android');
+      return (audioBase64: null, error: 'Запись с микрофона поддерживается на iOS и Android', cancelled: false);
     }
     try {
       final res = await _ch.invokeMethod<dynamic>('recordAudioSnippet', {'durationMs': durationMs});
       if (res is Map) {
+        if (res['cancelled'] == true) {
+          return (audioBase64: null, error: null, cancelled: true);
+        }
         final b64 = res['base64']?.toString();
         final err = res['error']?.toString();
-        if (b64 != null && b64.isNotEmpty) return (audioBase64: b64, error: null);
-        return (audioBase64: null, error: err ?? 'Не удалось записать звук');
+        if (b64 != null && b64.isNotEmpty) return (audioBase64: b64, error: null, cancelled: false);
+        return (audioBase64: null, error: err ?? 'Не удалось записать звук', cancelled: false);
       }
-      if (res is String && res.isNotEmpty) return (audioBase64: res, error: null);
-      return (audioBase64: null, error: 'Не удалось получить запись с микрофона');
+      if (res is String && res.isNotEmpty) return (audioBase64: res, error: null, cancelled: false);
+      return (audioBase64: null, error: 'Не удалось получить запись с микрофона', cancelled: false);
     } catch (_) {
-      return (audioBase64: null, error: 'Проверьте разрешение на доступ к микрофону');
+      return (audioBase64: null, error: 'Проверьте разрешение на доступ к микрофону', cancelled: false);
     }
   }
 }

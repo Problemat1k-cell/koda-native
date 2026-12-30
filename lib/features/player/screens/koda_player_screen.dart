@@ -15,6 +15,9 @@ import '../../../state/koda_store.dart';
 import '../widgets/koda_fx_sheet.dart';
 import '../widgets/koda_queue_sheet.dart';
 import '../widgets/koda_track_sheets.dart';
+import '../../social/screens/koda_dm_chat_screen.dart';
+import '../../social/widgets/koda_jam_sheet.dart';
+import 'koda_ambient_screen.dart';
 import 'koda_lyrics_screen.dart';
 
 /// KODA v5.1 Full-Screen Player:
@@ -56,6 +59,9 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
   Animation<double>? _snapAnim;
   late final AnimationController _vinylCtrl;
   late final AnimationController _scrubExpandCtrl;
+  late final AnimationController _jamPulseCtrl;
+  KodaJamReaction? _visibleJamReaction;
+  Timer? _jamReactionHideTimer;
 
   @override
   void initState() {
@@ -70,8 +76,105 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
     _snapCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
     _vinylCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 18));
     _scrubExpandCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 180));
+    _jamPulseCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
     widget.store.addListener(_onStoreSync);
+    widget.store.jamReactionNotifier.addListener(_onJamReaction);
     _syncVinyl();
+  }
+
+  void _onJamReaction() {
+    final rx = widget.store.jamReactionNotifier.value;
+    if (rx == null || !mounted) return;
+    _jamReactionHideTimer?.cancel();
+    setState(() => _visibleJamReaction = rx);
+    _jamPulseCtrl.forward(from: 0.0);
+    _jamReactionHideTimer = Timer(const Duration(milliseconds: 2800), () {
+      if (mounted) setState(() => _visibleJamReaction = null);
+    });
+  }
+
+  Color _parseHexColor(String hex, Color fallback) {
+    final clean = hex.replaceFirst('#', '').trim();
+    if (clean.length == 6) {
+      final v = int.tryParse('FF$clean', radix: 16);
+      if (v != null) return Color(v);
+    }
+    return fallback;
+  }
+
+  void _openShareMomentSheet(KodaTrack track, KodaMomentBookmark bm) {
+    final p = KodaPalette.of(context);
+    final friends = widget.store.friends;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          border: Border(top: BorderSide(color: p.borderHi, width: 0.8)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(child: Container(width: 38, height: 4, decoration: BoxDecoration(color: p.borderHi, borderRadius: BorderRadius.circular(999)))),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Момент @${formatDurationSec(bm.positionSec)}', style: KodaType.title(p.text, size: 16, weight: FontWeight.w700)),
+                ),
+                GestureDetector(
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    widget.store.removeMomentBookmark(track.trackKey, bm.positionSec);
+                    widget.store.showToast('Момент удалён');
+                  },
+                  child: Text('Удалить', style: KodaType.caption(p.danger, size: 13, weight: FontWeight.w700)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (friends.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('Добавьте друга в Профиле, чтобы отправлять ему моменты в личку.', style: KodaType.caption(p.text2, size: 13)),
+              ),
+            ...friends.take(6).map((f) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: ClipOval(
+                    child: SizedBox(
+                      width: 38,
+                      height: 38,
+                      child: f.avatarUrl.isNotEmpty
+                          ? KodaSmartImage(source: f.avatarUrl, memCacheWidth: 96)
+                          : Container(color: p.surface2, child: Center(child: KodaVectorIcon(KodaIcon.profile, size: 18, color: p.text2))),
+                    ),
+                  ),
+                  title: Text(f.displayName, style: KodaType.title(p.text, size: 14.5)),
+                  trailing: KodaVectorIcon(KodaIcon.chevronRight, size: 16, color: p.text3),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => KodaDmChatScreen(
+                          store: widget.store,
+                          friendTgId: f.tgId,
+                          friendName: f.displayName,
+                          friendAvatar: f.avatarUrl,
+                          initialAttachedTrack: track,
+                          initialDraftText: 'Слушай этот момент @${formatDurationSec(bm.positionSec)}',
+                        ),
+                      ),
+                    );
+                  },
+                )),
+          ],
+        ),
+      ),
+    );
   }
 
   void _rebuildPageControllerIfNeeded(String style) {
@@ -137,12 +240,15 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
   @override
   void dispose() {
     if (KodaPlayerScreen._openCount > 0) KodaPlayerScreen._openCount--;
+    _coverTapTimer?.cancel();
+    _jamReactionHideTimer?.cancel();
     widget.store.removeListener(_onStoreSync);
+    widget.store.jamReactionNotifier.removeListener(_onJamReaction);
     _pageCtrl.dispose();
     _snapCtrl.dispose();
     _vinylCtrl.dispose();
-    _coverTapTimer?.cancel();
     _scrubExpandCtrl.dispose();
+    _jamPulseCtrl.dispose();
     super.dispose();
   }
 
@@ -734,6 +840,50 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
                                         ),
                                       )
                                     else ...[
+                                      if (widget.store.inJam) ...[
+                                        KodaTapScale(
+                                          scale: 0.86,
+                                          onTap: () => widget.store.sendJamReaction(),
+                                          onLongPress: () => showModalBottomSheet<void>(
+                                            context: context,
+                                            isScrollControlled: true,
+                                            backgroundColor: Colors.transparent,
+                                            builder: (_) => KodaJamSheet(store: widget.store),
+                                          ),
+                                          child: Container(
+                                            width: 36,
+                                            height: 36,
+                                            decoration: BoxDecoration(
+                                              color: accent.withValues(alpha: 0.20),
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: accent.withValues(alpha: 0.55), width: 0.9),
+                                            ),
+                                            child: Center(child: KodaVectorIcon(KodaIcon.bolt, size: 16.5, color: accent)),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ] else ...[
+                                        KodaTapScale(
+                                          scale: 0.86,
+                                          onTap: () {
+                                            widget.store.hapticLight();
+                                            Navigator.of(context).push(
+                                              MaterialPageRoute<void>(builder: (_) => KodaAmbientScreen(store: widget.store)),
+                                            );
+                                          },
+                                          child: Container(
+                                            width: 36,
+                                            height: 36,
+                                            decoration: BoxDecoration(
+                                              color: pillBg,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: pillBorder, width: 0.8),
+                                            ),
+                                            child: Center(child: KodaVectorIcon(KodaIcon.moon, size: 16, color: fg)),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ],
                                       KodaTapScale(
                                         scale: 0.86,
                                         onTap: _cyclePlayerStyle,
@@ -1053,6 +1203,44 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
                                                 ),
                                               ],
                                             ),
+                                            if (!_focusMode && widget.store.momentsForTrack(track.trackKey).isNotEmpty) ...[
+                                              const SizedBox(height: 8),
+                                              SizedBox(
+                                                height: 26,
+                                                child: ListView.separated(
+                                                  scrollDirection: Axis.horizontal,
+                                                  itemCount: widget.store.momentsForTrack(track.trackKey).length,
+                                                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                                                  itemBuilder: (_, mIdx) {
+                                                    final bm = widget.store.momentsForTrack(track.trackKey)[mIdx];
+                                                    return GestureDetector(
+                                                      onTap: () => widget.store.seekTo(Duration(seconds: bm.positionSec)),
+                                                      onLongPress: () => _openShareMomentSheet(track, bm),
+                                                      child: Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                                                        alignment: Alignment.center,
+                                                        decoration: BoxDecoration(
+                                                          color: accent.withValues(alpha: 0.16),
+                                                          borderRadius: BorderRadius.circular(999),
+                                                          border: Border.all(color: accent.withValues(alpha: 0.42), width: 0.7),
+                                                        ),
+                                                        child: Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            KodaVectorIcon(KodaIcon.bookmark, size: 10.5, color: accent, filled: true),
+                                                            const SizedBox(width: 4),
+                                                            Text(
+                                                              formatDurationSec(bm.positionSec),
+                                                              style: KodaType.monoStyle(accent, size: 10, weight: FontWeight.w700),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ],
                                           ],
                                         );
                                       },
@@ -1060,183 +1248,193 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
 
                                     const SizedBox(height: 18),
 
-                                    // Theme-Harmonized Hardware Transport Bar
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        if (!_focusMode)
-                                          _transportBtn(
-                                            icon: KodaIcon.shuffle,
-                                            size: 20,
-                                            color: widget.store.shuffle ? accent : fg3,
-                                            onTap: widget.store.toggleShuffle,
-                                          )
-                                        else
-                                          _transportBtn(
-                                            icon: liked ? KodaIcon.heartFilled : KodaIcon.heart,
-                                            size: 21,
-                                            color: liked ? accent : fg2,
-                                            onTap: () => widget.store.toggleLike(track),
+                                    // Stylized KODA v6.3 Frosted-Glass Transport Capsule
+                                    Container(
+                                      height: 76,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                                      decoration: BoxDecoration(
+                                        color: usePhotoOverlayColors
+                                            ? Colors.white.withValues(alpha: 0.11)
+                                            : (basePal.isLight ? Colors.black.withValues(alpha: 0.05) : Colors.white.withValues(alpha: 0.08)),
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: pillBorder, width: 0.9),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: basePal.isLight && !usePhotoOverlayColors ? 0.08 : 0.36),
+                                            blurRadius: 24,
+                                            offset: const Offset(0, 10),
                                           ),
-                                        _transportBtn(
-                                          icon: KodaIcon.prev,
-                                          size: 27,
-                                          color: fg,
-                                          onTap: widget.store.previousTrack,
-                                        ),
-                                        KodaTapScale(
-                                          scale: 0.89,
-                                          onTap: widget.store.togglePlayPause,
-                                          child: Container(
-                                            width: 66,
-                                            height: 66,
-                                            padding: s.playerPlayBtnShape == 'minimal' ? EdgeInsets.zero : const EdgeInsets.all(1),
-                                            decoration: s.playerPlayBtnShape == 'minimal'
-                                                ? null
-                                                : BoxDecoration(
-                                                    borderRadius: BorderRadius.circular(s.playerPlayBtnShape == 'squircle' ? 22 : 999),
-                                                    gradient: LinearGradient(
-                                                      begin: Alignment.topCenter,
-                                                      end: Alignment.bottomCenter,
-                                                      colors: [pillBorder, fg.withValues(alpha: 0.06)],
-                                                    ),
-                                                    boxShadow: [
-                                                      BoxShadow(
-                                                        color: Colors.black.withValues(alpha: basePal.isLight && !usePhotoOverlayColors ? 0.14 : 0.55),
-                                                        blurRadius: 20,
-                                                        offset: const Offset(0, 10),
-                                                      ),
-                                                    ],
-                                                  ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          if (!_focusMode)
+                                            _transportBtn(
+                                              icon: widget.store.repeatMode == KodaRepeatMode.one
+                                                  ? KodaIcon.repeatOne
+                                                  : KodaIcon.repeat,
+                                              size: 19.5,
+                                              color: widget.store.repeatMode != KodaRepeatMode.off ? accent : fg3,
+                                              onTap: widget.store.cycleRepeatMode,
+                                            )
+                                          else
+                                            _transportBtn(
+                                              icon: liked ? KodaIcon.heartFilled : KodaIcon.heart,
+                                              size: 21,
+                                              color: liked ? accent : fg2,
+                                              onTap: () => widget.store.toggleLike(track),
+                                            ),
+                                          _transportBtn(
+                                            icon: KodaIcon.prev,
+                                            size: 26,
+                                            color: fg,
+                                            onTap: widget.store.previousTrack,
+                                          ),
+                                          KodaTapScale(
+                                            scale: 0.89,
+                                            onTap: widget.store.togglePlayPause,
                                             child: Container(
+                                              width: 58,
+                                              height: 58,
                                               decoration: s.playerPlayBtnShape == 'minimal'
                                                   ? null
                                                   : BoxDecoration(
-                                                      borderRadius: BorderRadius.circular(s.playerPlayBtnShape == 'squircle' ? 21 : 999),
-                                                      color: usePhotoOverlayColors ? const Color(0xFF16181D) : basePal.surface2,
+                                                      borderRadius: BorderRadius.circular(s.playerPlayBtnShape == 'squircle' ? 20 : 999),
+                                                      color: accent,
+                                                      boxShadow: [
+                                                        BoxShadow(
+                                                          color: accent.withValues(alpha: 0.36),
+                                                          blurRadius: 18,
+                                                          offset: const Offset(0, 4),
+                                                        ),
+                                                      ],
                                                     ),
                                               child: Center(
                                                 child: widget.store.loadingTrack
                                                     ? SizedBox(
                                                         width: 22,
                                                         height: 22,
-                                                        child: CircularProgressIndicator(strokeWidth: 2.2, color: accent),
+                                                        child: CircularProgressIndicator(
+                                                          strokeWidth: 2.2,
+                                                          color: s.playerPlayBtnShape == 'minimal'
+                                                              ? accent
+                                                              : (accent.computeLuminance() > 0.45 ? Colors.black : Colors.white),
+                                                        ),
                                                       )
                                                     : KodaVectorIcon(
                                                         widget.store.isPlaying ? KodaIcon.pause : KodaIcon.play,
-                                                        size: s.playerPlayBtnShape == 'minimal' ? 32 : 27,
-                                                        color: accent,
+                                                        size: s.playerPlayBtnShape == 'minimal' ? 32 : 25,
+                                                        color: s.playerPlayBtnShape == 'minimal'
+                                                            ? accent
+                                                            : (accent.computeLuminance() > 0.45 ? Colors.black : Colors.white),
                                                       ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                        _transportBtn(
-                                          icon: KodaIcon.next,
-                                          size: 27,
-                                          color: fg,
-                                          onTap: () => widget.store.nextTrack(userInitiated: true),
-                                        ),
-                                        if (!_focusMode)
                                           _transportBtn(
-                                            icon: widget.store.repeatMode == KodaRepeatMode.one
-                                                ? KodaIcon.repeatOne
-                                                : KodaIcon.repeat,
-                                            size: 20,
-                                            color: widget.store.repeatMode != KodaRepeatMode.off ? accent : fg3,
-                                            onTap: widget.store.cycleRepeatMode,
-                                          )
-                                        else
-                                          _transportBtn(
-                                            icon: KodaIcon.lyrics,
-                                            size: 20,
-                                            color: fg2,
-                                            onTap: _openLyrics,
+                                            icon: KodaIcon.next,
+                                            size: 26,
+                                            color: fg,
+                                            onTap: () => widget.store.nextTrack(userInitiated: true),
                                           ),
-                                      ],
+                                          if (!_focusMode)
+                                            _transportBtn(
+                                              icon: KodaIcon.shuffle,
+                                              size: 19.5,
+                                              color: widget.store.shuffle ? accent : fg3,
+                                              onTap: widget.store.toggleShuffle,
+                                            )
+                                          else
+                                            _transportBtn(
+                                              icon: KodaIcon.lyrics,
+                                              size: 20,
+                                              color: fg2,
+                                              onTap: _openLyrics,
+                                            ),
+                                        ],
+                                      ),
                                     ),
 
                                     if (!_focusMode) ...[
-                                      const SizedBox(height: 18),
+                                      const SizedBox(height: 14),
                                       Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Row(
-                                            children: [
-                                              _dockIconBtn(
-                                                icon: KodaIcon.plus,
-                                                color: fg2,
-                                                onTap: () => showKodaAddToPlaylistSheet(context, widget.store, track),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              _dockIconBtn(
-                                                icon: liked ? KodaIcon.heartFilled : KodaIcon.heart,
-                                                color: liked ? accent : fg2,
-                                                onTap: () => widget.store.toggleLike(track),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              if (downloading)
-                                                SizedBox(
-                                                  width: 40,
-                                                  height: 40,
-                                                  child: Center(
-                                                    child: SizedBox(
-                                                      width: 16,
-                                                      height: 16,
-                                                      child: CircularProgressIndicator(strokeWidth: 1.8, color: accent),
-                                                    ),
-                                                  ),
-                                                )
-                                              else
+                                          Container(
+                                            height: 46,
+                                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                                            decoration: BoxDecoration(
+                                              color: pillBg,
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(color: pillBorder, width: 0.8),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
                                                 _dockIconBtn(
-                                                  icon: saved ? KodaIcon.downloaded : KodaIcon.download,
-                                                  color: saved ? accent : fg2,
-                                                  onTap: () => widget.store.toggleOfflineDownload(track),
+                                                  icon: KodaIcon.plus,
+                                                  color: fg2,
+                                                  onTap: () => showKodaAddToPlaylistSheet(context, widget.store, track),
                                                 ),
-                                            ],
-                                          ),
-                                          Row(
-                                            children: [
-                                              _dockIconBtn(icon: KodaIcon.lyrics, color: fg2, onTap: _openLyrics),
-                                              const SizedBox(width: 4),
-                                              _dockIconBtn(
-                                                icon: KodaIcon.queue,
-                                                color: fg2,
-                                                onTap: () => showKodaQueueSheet(
-                                                  context,
-                                                  widget.store,
-                                                  onOpenArtist: widget.onOpenArtist,
+                                                _dockIconBtn(
+                                                  icon: liked ? KodaIcon.heartFilled : KodaIcon.heart,
+                                                  color: liked ? accent : fg2,
+                                                  onTap: () => widget.store.toggleLike(track),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              KodaTapScale(
-                                                scale: 0.90,
-                                                onTap: () => showKodaFxSheet(context, widget.store),
-                                                child: Container(
-                                                  height: 36,
-                                                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                                                  decoration: BoxDecoration(
-                                                    color: fxModified ? accent.withValues(alpha: 0.16) : pillBg,
-                                                    borderRadius: BorderRadius.circular(999),
-                                                    border: Border.all(
-                                                      color: fxModified ? accent.withValues(alpha: 0.55) : pillBorder,
-                                                      width: 0.8,
+                                                if (downloading)
+                                                  SizedBox(
+                                                    width: 38,
+                                                    height: 38,
+                                                    child: Center(
+                                                      child: SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 1.8, color: accent)),
                                                     ),
+                                                  )
+                                                else
+                                                  _dockIconBtn(
+                                                    icon: saved ? KodaIcon.downloaded : KodaIcon.download,
+                                                    color: saved ? accent : fg2,
+                                                    onTap: () => widget.store.toggleOfflineDownload(track),
                                                   ),
-                                                  child: Row(
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      KodaVectorIcon(KodaIcon.audioFx, size: 15, color: fxModified ? accent : fg),
-                                                      const SizedBox(width: 6),
-                                                      Text(
-                                                        'EQ / FX',
-                                                        style: KodaType.monoStyle(fxModified ? accent : fg, size: 10.5, weight: FontWeight.w700),
-                                                      ),
-                                                    ],
+                                                _dockIconBtn(
+                                                  icon: KodaIcon.bookmark,
+                                                  color: widget.store.momentsForTrack(track.trackKey).isNotEmpty ? accent : fg2,
+                                                  onTap: () => widget.store.addMomentBookmark(
+                                                    track,
+                                                    widget.store.positionNotifier.value.inSeconds,
                                                   ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
+                                          ),
+                                          Container(
+                                            height: 46,
+                                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                                            decoration: BoxDecoration(
+                                              color: pillBg,
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(color: pillBorder, width: 0.8),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                _dockIconBtn(icon: KodaIcon.lyrics, color: fg2, onTap: _openLyrics),
+                                                _dockIconBtn(
+                                                  icon: KodaIcon.queue,
+                                                  color: fg2,
+                                                  onTap: () => showKodaQueueSheet(
+                                                    context,
+                                                    widget.store,
+                                                    onOpenArtist: widget.onOpenArtist,
+                                                  ),
+                                                ),
+                                                _dockIconBtn(
+                                                  icon: KodaIcon.sliders,
+                                                  color: fxModified ? accent : fg2,
+                                                  onTap: () => showKodaFxSheet(context, widget.store),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -1249,6 +1447,60 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
                           ),
                         ),
                       ),
+                      if (_visibleJamReaction != null)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: AnimatedBuilder(
+                              animation: _jamPulseCtrl,
+                              builder: (_, __) {
+                                final rx = _visibleJamReaction!;
+                                final rxCol = _parseHexColor(rx.colorHex, accent);
+                                final t = Curves.easeOutCubic.transform(_jamPulseCtrl.value);
+                                final alpha = ((1.0 - t) * 0.55).clamp(0.0, 0.55).toDouble();
+                                return Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: RadialGradient(
+                                          radius: 0.35 + t * 1.1,
+                                          colors: [
+                                            rxCol.withValues(alpha: alpha),
+                                            rxCol.withValues(alpha: alpha * 0.25),
+                                            Colors.transparent,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      top: MediaQuery.of(context).padding.top + 60,
+                                      left: 24,
+                                      right: 24,
+                                      child: Center(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF0E1015).withValues(alpha: 0.88),
+                                            borderRadius: BorderRadius.circular(999),
+                                            border: Border.all(color: rxCol.withValues(alpha: 0.72), width: 1.0),
+                                          ),
+                                          child: Text(
+                                            rx.lyricLine.isNotEmpty
+                                                ? '${rx.senderName}: «${rx.lyricLine}»'
+                                                : '${rx.senderName} отправил импульс',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: KodaType.caption(rxCol, size: 12.5, weight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

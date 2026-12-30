@@ -1,4 +1,66 @@
-/// Centralized KODA v5.9 Zero-VPN Gateway & Media Router.
+import 'dart:io';
+
+/// Parsed VLESS connection URI metadata (`vless://uuid@host:port?...#remark`).
+class KodaVlessConfig {
+  final String rawUri;
+  final String uuid;
+  final String host;
+  final int port;
+  final String remark;
+  final String security;
+  final String sni;
+
+  const KodaVlessConfig({
+    required this.rawUri,
+    required this.uuid,
+    required this.host,
+    required this.port,
+    required this.remark,
+    required this.security,
+    required this.sni,
+  });
+
+  static KodaVlessConfig? tryParse(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.toLowerCase().startsWith('vless://')) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty || uri.userInfo.isEmpty) return null;
+    final port = uri.hasPort ? uri.port : 443;
+    String remark = '${uri.host}:$port';
+    if (uri.fragment.isNotEmpty) {
+      try {
+        remark = Uri.decodeComponent(uri.fragment);
+      } catch (_) {
+        remark = uri.fragment;
+      }
+    }
+    return KodaVlessConfig(
+      rawUri: trimmed,
+      uuid: uri.userInfo,
+      host: uri.host,
+      port: port,
+      remark: remark,
+      security: (uri.queryParameters['security'] ?? 'reality').toLowerCase(),
+      sni: uri.queryParameters['sni'] ?? uri.host,
+    );
+  }
+}
+
+class _KodaHttpProxyOverrides extends HttpOverrides {
+  final String proxySpec;
+  _KodaHttpProxyOverrides(this.proxySpec);
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context);
+    if (proxySpec.isNotEmpty) {
+      client.findProxy = (_) => 'PROXY $proxySpec; DIRECT';
+    }
+    return client;
+  }
+}
+
+/// Centralized KODA v6.3 Zero-VPN Gateway, Local Proxy & VLESS Helper.
 /// Routes Vercel API, SoundCloud, Deezer, LRCLIB, iTunes, YouTube/Piped & blocked cover hosts
 /// through KODA's high-speed Caddy gateway (or a user's custom domain) so KODA works in Russia
 /// without VPN and streams cached tracks directly from Caddy with minimal latency.
@@ -13,6 +75,7 @@ class KodaGateway {
 
   static String _proxyMode = 'builtin'; // 'builtin' | 'custom' | 'off'
   static String _customGateway = '';
+  static String _localHttpProxy = '';
   static bool _proxyCovers = true;
   static bool _bootFallbackDirect = false;
 
@@ -56,6 +119,7 @@ class KodaGateway {
     required String mode,
     required String customUrl,
     required bool proxyCovers,
+    String localHttpProxy = '',
   }) {
     _proxyMode = mode.trim().toLowerCase();
     var clean = customUrl.trim();
@@ -65,6 +129,10 @@ class KodaGateway {
     _customGateway = isSafeHttpsOrigin(clean) ? clean : '';
     _proxyCovers = proxyCovers;
     _bootFallbackDirect = false;
+
+    final cleanLocal = localHttpProxy.trim().replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
+    _localHttpProxy = RegExp(r'^[a-zA-Z0-9.-]+:\d{2,5}$').hasMatch(cleanLocal) ? cleanLocal : '';
+    HttpOverrides.global = _localHttpProxy.isNotEmpty ? _KodaHttpProxyOverrides(_localHttpProxy) : null;
   }
 
   /// Safety net: if VPS Caddyfile doesn't yet have /koda-health (HTTP 404),

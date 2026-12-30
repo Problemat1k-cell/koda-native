@@ -14,6 +14,7 @@ import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
 import '../../social/screens/koda_community_screen.dart';
+import '../../social/screens/koda_blind_quiz_screen.dart';
 import '../../social/widgets/koda_jam_sheet.dart';
 import '../../stats/screens/koda_stats_screen.dart';
 import '../../studio/screens/koda_artist_studio_screen.dart';
@@ -173,7 +174,8 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
     widget.store.hapticLight();
     final searchCtrl = TextEditingController();
     Timer? deb;
-    bool loading = true;
+    bool loading = false;
+    bool searched = false;
     List<KodaFriend> results = [];
 
     showModalBottomSheet<void>(
@@ -184,18 +186,30 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
         return StatefulBuilder(
           builder: (ctx, setSheet) {
             Future<void> runLookup(String q) async {
-              setSheet(() => loading = true);
-              final res = await widget.store.searchUsers(q);
+              final clean = q.trim();
+              if (clean.length < 2) {
+                if (ctx.mounted) {
+                  setSheet(() {
+                    loading = false;
+                    searched = false;
+                    results = [];
+                  });
+                }
+                return;
+              }
+              if (ctx.mounted) {
+                setSheet(() {
+                  loading = true;
+                  searched = true;
+                });
+              }
+              final res = await widget.store.searchUsers(clean);
               if (ctx.mounted) {
                 setSheet(() {
                   loading = false;
                   results = res.users;
                 });
               }
-            }
-
-            if (loading && results.isEmpty && searchCtrl.text.isEmpty && deb == null) {
-              deb = Timer(Duration.zero, () => runLookup(''));
             }
 
             return DraggableScrollableSheet(
@@ -266,7 +280,18 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
                             child: loading
                                 ? Center(child: CircularProgressIndicator(color: p.lime))
                                 : results.isEmpty
-                                    ? Center(child: Text('Пользователи не найдены', style: KodaType.body(p.text2)))
+                                    ? Center(
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 28),
+                                          child: Text(
+                                            searched
+                                                ? 'Пользователь не найден — проверьте @username или ID'
+                                                : 'Введите @username, имя или цифровой ID друга (от 2 символов)',
+                                            textAlign: TextAlign.center,
+                                            style: KodaType.body(p.text2, size: 13.5),
+                                          ),
+                                        ),
+                                      )
                                     : ListView.separated(
                                         controller: sc,
                                         physics: const BouncingScrollPhysics(),
@@ -959,6 +984,92 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
             ),
           ),
         ),
+
+        // Idea 5: Blind Taste Quiz
+        if (store.likes.length >= 4)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+            child: KodaCard(
+              radius: 18,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => KodaBlindQuizScreen(store: store, pool: store.likes, title: 'Слепой тест вкуса'),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(color: p.surface2, shape: BoxShape.circle),
+                    child: Center(child: KodaVectorIcon(KodaIcon.trophy, size: 18, color: p.lime)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Слепой тест вкуса', style: KodaType.title(p.text, size: 14, weight: FontWeight.w700)),
+                        Text('Угадай 5 треков из своей библиотеки по отрывку', style: KodaType.caption(p.text2, size: 12)),
+                      ],
+                    ),
+                  ),
+                  KodaVectorIcon(KodaIcon.chevronRight, size: 16, color: p.text3),
+                ],
+              ),
+            ),
+          ),
+
+        // Idea 4: Daily Collectible Vinyl Discs Shelf
+        if (store.dailyVinyls.isNotEmpty) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 20, 20, 10),
+            child: KodaSectionHeader(title: 'Пластинки дня'),
+          ),
+          SizedBox(
+            height: 126,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              itemCount: store.dailyVinyls.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (_, idx) {
+                final v = store.dailyVinyls[idx];
+                final ringCol = Color(v.accentArgb);
+                return KodaTapScale(
+                  scale: 0.94,
+                  onTap: () => store.playTracks([v.topTrack], 0, contextLabel: 'Пластинка · ${v.dayLabel}'),
+                  child: SizedBox(
+                    width: 82,
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 74,
+                          height: 74,
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: SweepGradient(colors: [ringCol, const Color(0xFF14161D), ringCol.withValues(alpha: 0.55), ringCol]),
+                          ),
+                          child: Container(
+                            decoration: const BoxDecoration(color: Color(0xFF0A0B0E), shape: BoxShape.circle),
+                            padding: const EdgeInsets.all(9),
+                            child: ClipOval(child: KodaCoverArt(url: v.topTrack.cover, size: 50, radius: 25)),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(v.dayLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 12, weight: FontWeight.w700)),
+                        Text('${v.totalMinutes} мин', style: KodaType.monoStyle(ringCol, size: 10, weight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
 
         // Friends & Live Activity
         Padding(

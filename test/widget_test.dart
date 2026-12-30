@@ -431,4 +431,24 @@ void main() {
     expect(radar.isFresh, isTrue);
     expect(radar.badgeLabel, 'Сегодня');
   });
+
+  test('v6.3 VLESS parser, MomentBookmark, News & JamReaction serialize cleanly', () {
+    final vless = KodaVlessConfig.tryParse('vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&sni=google.com#Finland');
+    expect(vless, isNotNull);
+    expect(vless!.host, 'example.com');
+    expect(vless.port, 443);
+    expect(vless.remark, 'Finland');
+    expect(KodaVlessConfig.tryParse('https://not-vless.com'), isNull);
+
+    const bm = KodaMomentBookmark(trackKey: 'k1', positionSec: 74, label: 'Дроп', createdAtMs: 1700000000);
+    final bm2 = KodaMomentBookmark.fromJson(bm.toJson());
+    expect(bm2.positionSec, 74);
+    expect(bm2.label, 'Дроп');
+
+    final rx = KodaJamReaction.fromJson({'id': 'rx1', 'sender_tg_id': 1, 'sender_name': 'Egor', 'color_hex': '#C5FB06', 'lyric_line': 'Hi', 'ts': 100});
+    expect(rx.lyricLine, 'Hi');
+
+    final news = KodaNewsPost.fromJson({'id': 'n1', 'title': 'KODA 6.3', 'text': 'Update', 'tag': 'v6.3.0', 'created_at': 123});
+    expect(news.tag, 'v6.3.0');
+  });
 }

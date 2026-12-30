@@ -232,20 +232,40 @@ class _KodaQuoteCardSheetState extends State<KodaQuoteCardSheet> {
             ),
             const SizedBox(height: 16),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: List.generate(_styleNames.length, (i) {
+                final sel = _styleIdx == i;
                 return Expanded(
                   child: Padding(
                     padding: EdgeInsets.only(right: i == _styleNames.length - 1 ? 0 : 7),
-                    child: KodaPill(
-                      label: _styleNames[i],
-                      height: 34,
-                      active: _styleIdx == i,
-                      limeActive: true,
+                    child: KodaTapScale(
+                      scale: 0.94,
                       onTap: () {
                         widget.store.hapticSelection();
                         setState(() => _styleIdx = i);
                       },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: sel ? p.lime.withValues(alpha: 0.16) : p.surface2,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: sel ? p.lime.withValues(alpha: 0.50) : p.border,
+                            width: 0.9,
+                          ),
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            _styleNames[i],
+                            maxLines: 1,
+                            textAlign: TextAlign.center,
+                            style: KodaType.caption(sel ? p.lime : p.text2, size: 12.5, weight: sel ? FontWeight.w700 : FontWeight.w500),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 );

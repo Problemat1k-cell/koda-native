@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'dart:io';
 import 'package:audio_service/audio_service.dart';
@@ -46,9 +47,9 @@ Future<void> main() async {
     audio: audioEngine,
     offline: KodaOfflineService(),
   );
-  await store.init();
-
+  await store.initFastLocal();
   runApp(KodaApp(store: store));
+  unawaited(store.initNetworkAsync());
 }
 
 final GlobalKey<NavigatorState> kodaNavigatorKey = GlobalKey<NavigatorState>();

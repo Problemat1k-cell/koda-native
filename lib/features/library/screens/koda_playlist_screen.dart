@@ -17,6 +17,7 @@ class KodaPlaylistScreen extends StatefulWidget {
   final Future<List<KodaTrack>> Function()? loader;
   final KodaStore store;
   final String? ownPlaylistId;
+  final KodaPlaylist? saveablePlaylist;
   final void Function(String artistName, String picture)? onOpenArtist;
 
   const KodaPlaylistScreen({
@@ -28,6 +29,7 @@ class KodaPlaylistScreen extends StatefulWidget {
     this.loader,
     required this.store,
     this.ownPlaylistId,
+    this.saveablePlaylist,
     this.onOpenArtist,
   });
 
@@ -117,6 +119,25 @@ class _KodaPlaylistScreenState extends State<KodaPlaylistScreen> {
                           onTap: syncing ? null : () => widget.store.syncPlaylist(livePl!.id),
                         ),
                       ),
+                    ),
+                  if (widget.saveablePlaylist != null)
+                    Builder(
+                      builder: (_) {
+                        final alreadySaved = widget.store.playlists.any((pl) => pl.id == widget.saveablePlaylist!.id);
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Center(
+                            child: KodaPill(
+                              label: alreadySaved ? 'Сохранено' : 'В плейлисты',
+                              icon: alreadySaved ? KodaIcon.check : KodaIcon.plus,
+                              height: 32,
+                              active: true,
+                              limeActive: alreadySaved,
+                              onTap: alreadySaved ? null : () => widget.store.savePlaylistToLibrary(widget.saveablePlaylist!),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   if (widget.ownPlaylistId != null)
                     IconButton(

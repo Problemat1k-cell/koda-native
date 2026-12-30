@@ -51,6 +51,7 @@ class KodaApiClient {
   static final Map<String, String> _coverCache = {};
   static final Map<String, Future<String?>> _coverInFlight = {};
   static final Map<String, KodaLyricsResult> _lyricsCache = {};
+  final Map<String, Future<KodaStreamInfo?>> _inFlightStreams = {};
   static final Map<String, List<String>> _lyricsTranslationCache = {};
 
   static void seedCoverCache(Map<String, String> map) => _coverCache.addAll(map);
@@ -226,6 +227,34 @@ class KodaApiClient {
         uncensored: uncensored,
       );
     }
+    final flightKey = '${track.trackKey}::${uncensored ? 'u' : 'c'}::$quality::${forceCache ? 'fc' : 'st'}';
+    if (!refresh && _inFlightStreams.containsKey(flightKey)) {
+      return _inFlightStreams[flightKey];
+    }
+    final fut = _resolveStreamImpl(
+      track,
+      uncensored: uncensored,
+      refresh: refresh,
+      forceCache: forceCache,
+      quality: quality,
+    );
+    _inFlightStreams[flightKey] = fut;
+    try {
+      return await fut;
+    } finally {
+      if (identical(_inFlightStreams[flightKey], fut)) {
+        _inFlightStreams.remove(flightKey);
+      }
+    }
+  }
+
+  Future<KodaStreamInfo?> _resolveStreamImpl(
+    KodaTrack track, {
+    bool uncensored = true,
+    bool refresh = false,
+    bool forceCache = false,
+    String quality = 'high',
+  }) async {
 
     // Only try direct SoundCloud audio CDN when NOT in Zero-VPN gateway mode (cf-media.sndcdn.com is blocked in RF!)
     if (!KodaGateway.useGateway && !forceCache && uncensored && track.scTranscodingUrl != null && track.scTranscodingUrl!.startsWith('http')) {
@@ -280,7 +309,7 @@ class KodaApiClient {
                 if (track.vkId != null && track.vkId!.isNotEmpty) 'vk_id': track.vkId,
               }),
             )
-            .timeout(Duration(seconds: forceCache ? 24 : (attempt == 0 ? 9 : 8)));
+            .timeout(Duration(seconds: forceCache ? 22 : (attempt == 0 ? 6 : 7)));
 
         if (resp.statusCode == 200) {
           final data = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -1269,10 +1298,9 @@ class KodaApiClient {
     final batches = await Future.wait(cleanSeeds.map((seed) async {
       final normSeed = KodaTrack.normalizeSearchText(seed);
       final qEnc = Uri.encodeQueryComponent(seed);
-      final bases = <String>[
-        'https://itunes.apple.com',
-        if (KodaGateway.itunesBase != 'https://itunes.apple.com') KodaGateway.itunesBase,
-      ];
+      final bases = KodaGateway.useGateway
+          ? <String>[KodaGateway.itunesBase, 'https://itunes.apple.com']
+          : <String>['https://itunes.apple.com'];
       for (final base in bases) {
         try {
           final resp = await _http
@@ -2310,6 +2338,8 @@ class KodaApiClient {
   Future<({KodaJamRoom? room, String? error})> jamCreate(
     String token, {
     String? title,
+    bool isPublic = false,
+    int maxMembers = 8,
     KodaTrack? track,
     List<KodaTrack> queue = const [],
     int queueIndex = 0,
@@ -2325,6 +2355,8 @@ class KodaApiClient {
               'action': 'jam_create',
               'payload': {
                 if (title != null) 'title': title,
+                'is_public': isPublic,
+                'max_members': maxMembers,
                 if (track != null) 'track': track.toJson(),
                 'queue': queue.take(20).map((t) => t.toJson()).toList(),
                 'queue_index': queueIndex,
@@ -2427,6 +2459,213 @@ class KodaApiClient {
   }
 
   Future<void> jamLeave(String token, String code) => _postLib(token, 'jam_leave', {'code': code});
+
+  Future<KodaJamRoom?> jamTogglePublic(String token, String code, bool isPublic) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'jam_toggle_public', 'payload': {'code': code, 'is_public': isPublic}}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['room'] is Map) {
+          return KodaJamRoom.fromJson(Map<String, dynamic>.from(d['room'] as Map));
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<KodaJamRoom?> jamReact(String token, {required String code, String colorHex = '#C5FB06', String lyricLine = ''}) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'jam_react',
+              'payload': {'code': code, 'color_hex': colorHex, if (lyricLine.isNotEmpty) 'lyric_line': lyricLine},
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['room'] is Map) {
+          return KodaJamRoom.fromJson(Map<String, dynamic>.from(d['room'] as Map));
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<({List<KodaJamRoom> publicJams, List<KodaNewsPost> news, List<KodaChatMessage> chat})> fetchCommunityFeed({String? sessionToken}) async {
+    try {
+      final resp = await _http
+          .get(
+            Uri.parse('$baseUrl/api/library?community_feed=1&_t=${DateTime.now().millisecondsSinceEpoch}'),
+            headers: _headers(sessionToken: sessionToken),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map) {
+          final jams = d['public_jams'] is List
+              ? (d['public_jams'] as List).whereType<Map>().map((m) => KodaJamRoom.fromJson(Map<String, dynamic>.from(m))).toList()
+              : const <KodaJamRoom>[];
+          final news = d['news'] is List
+              ? (d['news'] as List).whereType<Map>().map((m) => KodaNewsPost.fromJson(Map<String, dynamic>.from(m))).toList()
+              : const <KodaNewsPost>[];
+          final chat = d['general_chat'] is List
+              ? (d['general_chat'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList()
+              : const <KodaChatMessage>[];
+          return (publicJams: jams, news: news, chat: chat);
+        }
+      }
+    } catch (_) {}
+    return (publicJams: const <KodaJamRoom>[], news: const <KodaNewsPost>[], chat: const <KodaChatMessage>[]);
+  }
+
+  Future<List<KodaNewsPost>?> adminPostNews(String token, {required String title, required String text, String tag = 'KODA', KodaTrack? track}) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'admin_post_news',
+              'payload': {'title': title, 'text': text, 'tag': tag, if (track != null) 'track': track.toJson()},
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['news'] is List) {
+          return (d['news'] as List).whereType<Map>().map((m) => KodaNewsPost.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaNewsPost>?> adminDeleteNews(String token, String id) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'admin_delete_news', 'payload': {'id': id}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['news'] is List) {
+          return (d['news'] as List).whereType<Map>().map((m) => KodaNewsPost.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaChatMessage>?> sendCommunityChat(String token, {required String text, KodaTrack? track}) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'community_chat_send', 'payload': {'text': text, if (track != null) 'track': track.toJson()}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaChatMessage>?> deleteCommunityChat(String token, String id) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'community_chat_delete', 'payload': {'id': id}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaDmThread>> fetchDmThreads(String token) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'dm_threads', 'payload': const {}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['threads'] is List) {
+          return (d['threads'] as List).whereType<Map>().map((m) => KodaDmThread.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<KodaChatMessage>> fetchDmMessages(String token, int friendTgId) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'dm_messages', 'payload': {'friend_tg_id': friendTgId}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<KodaChatMessage>?> sendDmMessage(String token, int friendTgId, {required String text, KodaTrack? track}) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'dm_send',
+              'payload': {'friend_tg_id': friendTgId, 'text': text, if (track != null) 'track': track.toJson()},
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
 
   Future<Map<String, dynamic>?> fetchAdminDashboard(String token) async {
     if (token.isEmpty) return null;

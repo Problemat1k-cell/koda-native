@@ -333,11 +333,15 @@ async function mergeSecondaryAccountIntoPrimary(supabase, secondaryId, primaryId
 function normalizeJamRoom(room) {
   if (!room || typeof room !== 'object') return null;
   const members = Array.isArray(room.members) ? room.members : [];
+  const lr = room.last_reaction && typeof room.last_reaction === 'object' ? room.last_reaction : null;
   return {
     code: String(room.code || ''),
     host_tg_id: Number(room.host_tg_id || 0),
     host_name: String(room.host_name || 'Слушатель KODA'),
+    host_avatar: String(room.host_avatar || '').slice(0, 400),
     title: String(room.title || 'Совместный эфир'),
+    is_public: room.is_public === true,
+    max_members: Math.max(2, Math.min(16, Number(room.max_members || 8))),
     track: room.track || null,
     queue: Array.isArray(room.queue) ? room.queue.slice(0, 20) : [],
     queue_index: Number(room.queue_index || 0),
@@ -345,13 +349,27 @@ function normalizeJamRoom(room) {
     is_playing: Boolean(room.is_playing),
     rev: Number(room.rev || 1),
     updated_at: Number(room.updated_at || Date.now()),
-    members: members.slice(0, 12).map(m => ({
+    last_reaction: lr ? {
+      id: String(lr.id || ''),
+      sender_tg_id: Number(lr.sender_tg_id || 0),
+      sender_name: String(lr.sender_name || '').slice(0, 48),
+      color_hex: String(lr.color_hex || '#C5FB06').slice(0, 12),
+      lyric_line: String(lr.lyric_line || '').slice(0, 140),
+      ts: Number(lr.ts || 0)
+    } : null,
+    members: members.slice(0, 16).map(m => ({
       tg_id: Number(m.tg_id || 0),
       name: String(m.name || 'Слушатель').slice(0, 48),
       avatar_url: String(m.avatar_url || '').slice(0, 400),
       last_seen: Number(m.last_seen || 0)
     }))
   };
+}
+
+function dmThreadKey(a, b) {
+  const n1 = Math.min(Number(a), Number(b));
+  const n2 = Math.max(Number(a), Number(b));
+  return `${n1}_${n2}`;
 }
 
 function pruneJamRooms(rawRooms, now) {
@@ -904,6 +922,27 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, state: entry });
     }
 
+    // 0C. Community Feed: real active PUBLIC Jam rooms + official KODA News + persisted General Chat
+    if (req.method === 'GET' && req.query && req.query.community_feed) {
+      const sys = await getSystemRow(supabase);
+      const now = Date.now();
+      const allRooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+      const publicJams = Object.values(allRooms)
+        .filter(r => r && r.is_public === true && (now - Number(r.updated_at || 0)) < 25 * 60 * 1000 && r.track)
+        .map(normalizeJamRoom)
+        .filter(Boolean)
+        .sort((a, b) => Number(b.updated_at || 0) - Number(a.updated_at || 0))
+        .slice(0, 20);
+      const news = (Array.isArray(sys.tp?.koda_news) ? sys.tp.koda_news : []).slice(0, 40);
+      const generalChat = (Array.isArray(sys.tp?.community_chat) ? sys.tp.community_chat : []).slice(-80);
+      return res.status(200).json({
+        ok: true,
+        public_jams: publicJams,
+        news,
+        general_chat: generalChat
+      });
+    }
+
     // 1. Public community playlists discovery (excludes users with hidePlaylists)
     if (req.method === 'GET' && req.query && req.query.community) {
       const searchQ = String(req.query.q || '');
@@ -976,6 +1015,9 @@ export default async function handler(req, res) {
         .replace(/^@+/, '')
         .trim();
       const lowQ = cleaned.toLowerCase();
+      if (lowQ.length < 2) {
+        return res.status(200).json({ users: [], total_other_users: 0, matched_self: false });
+      }
 
       const { data: allRows, error: searchErr } = await supabase
         .from('koda_users')
@@ -1253,14 +1295,14 @@ export default async function handler(req, res) {
         }
         const auddToken = String(process.env.AUDD_API_TOKEN || 'test').trim();
         try {
-          const form = new URLSearchParams();
-          form.set('api_token', auddToken);
-          form.set('audio', b64);
-          form.set('return', 'apple_music,deezer');
+          const audioBuf = Buffer.from(b64, 'base64');
+          const form = new FormData();
+          form.append('api_token', auddToken);
+          form.append('return', 'apple_music,deezer');
+          form.append('file', new Blob([audioBuf], { type: 'audio/mp4' }), 'clip.m4a');
           const r = await fetch('https://api.audd.io/', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: form.toString()
+            body: form
           });
           const data = await r.json();
           if (data && data.status === 'error') {
@@ -1541,7 +1583,10 @@ export default async function handler(req, res) {
           code,
           host_tg_id: tgId,
           host_name: String(hostName).slice(0, 48),
+          host_avatar: hostAvatar,
           title: String(payload?.title || `Эфир · ${hostName}`).slice(0, 64),
+          is_public: payload?.is_public === true,
+          max_members: Math.max(2, Math.min(16, Number(payload?.max_members || 8))),
           track: tr,
           queue,
           queue_index: Math.max(0, Math.min(Math.max(0, queue.length - 1), Number(payload?.queue_index || 0))),
@@ -1549,6 +1594,7 @@ export default async function handler(req, res) {
           is_playing: Boolean(payload?.is_playing),
           rev: 1,
           updated_at: now,
+          last_reaction: null,
           members: [{ tg_id: tgId, name: String(hostName).slice(0, 48), avatar_url: hostAvatar, last_seen: now }]
         };
         rooms[code] = room;
@@ -1572,8 +1618,12 @@ export default async function handler(req, res) {
         const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
         const myName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель';
         const myAvatar = uRow?.avatar_url || tgUser.photo_url || '';
+        const maxSlots = Math.max(2, Math.min(16, Number(room.max_members || 8)));
         const prevMembers = (Array.isArray(room.members) ? room.members : []).filter(m => Number(m.tg_id) !== tgId && (now - Number(m.last_seen || 0)) < 30 * 60 * 1000);
-        room.members = [...prevMembers, { tg_id: tgId, name: String(myName).slice(0, 48), avatar_url: myAvatar, last_seen: now }].slice(0, 12);
+        if (prevMembers.length >= maxSlots && Number(room.host_tg_id) !== tgId) {
+          return res.status(409).json({ ok: false, error: `Комната заполнена (${maxSlots}/${maxSlots})` });
+        }
+        room.members = [...prevMembers, { tg_id: tgId, name: String(myName).slice(0, 48), avatar_url: myAvatar, last_seen: now }].slice(0, maxSlots);
         room.updated_at = now;
         rooms[room.code] = room;
         await saveSystemRow(supabase, null, { jam_rooms: rooms });
@@ -1625,6 +1675,48 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, room: normalizeJamRoom(room) });
       }
 
+      if (action === 'jam_toggle_public') {
+        const code = String(payload?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+        const room = rooms[code];
+        if (!room) return res.status(404).json({ ok: false, error: 'Комната Jam закрыта' });
+        if (Number(room.host_tg_id) !== tgId) return res.status(403).json({ ok: false, error: 'Только создатель может менять видимость' });
+        room.is_public = payload?.is_public === true;
+        room.updated_at = now;
+        rooms[code] = room;
+        await saveSystemRow(supabase, null, { jam_rooms: rooms });
+        return res.status(200).json({ ok: true, room: normalizeJamRoom(room) });
+      }
+
+      if (action === 'jam_react') {
+        const code = String(payload?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+        const room = rooms[code];
+        if (!room) return res.status(404).json({ ok: false, error: 'Комната Jam закрыта' });
+        const isMember = Number(room.host_tg_id) === tgId || (Array.isArray(room.members) && room.members.some(m => Number(m.tg_id) === tgId));
+        if (!isMember) return res.status(403).json({ ok: false, error: 'Вы не участник этого Jam' });
+        const { data: uRow } = await supabase.from('koda_users').select('display_name').eq('tg_id', tgId).maybeSingle();
+        const senderName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель';
+        const rawColor = String(payload?.color_hex || '#C5FB06').trim();
+        const colorHex = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#C5FB06';
+        room.last_reaction = {
+          id: `rx_${now}_${crypto.randomBytes(3).toString('hex')}`,
+          sender_tg_id: tgId,
+          sender_name: String(senderName).slice(0, 48),
+          color_hex: colorHex,
+          lyric_line: String(payload?.lyric_line || '').trim().slice(0, 140),
+          ts: now
+        };
+        room.updated_at = now;
+        rooms[code] = room;
+        await saveSystemRow(supabase, null, { jam_rooms: rooms });
+        return res.status(200).json({ ok: true, room: normalizeJamRoom(room) });
+      }
+
       if (action === 'jam_leave') {
         const code = String(payload?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
         const sys = await getSystemRow(supabase);
@@ -1641,6 +1733,165 @@ export default async function handler(req, res) {
           await saveSystemRow(supabase, null, { jam_rooms: rooms });
         }
         return res.status(200).json({ ok: true });
+      }
+
+      /* ==================== KODA NEWS (ADMIN POST & DELETE) & COMMUNITY CHAT ==================== */
+      if (action === 'admin_post_news') {
+        if (!isAdmin) return res.status(403).json({ ok: false, error: 'Только для администратора' });
+        const title = String(payload?.title || '').trim().slice(0, 100);
+        const text = String(payload?.text || '').trim().slice(0, 1200);
+        const tag = String(payload?.tag || 'KODA').trim().slice(0, 24);
+        const track = payload?.track ? compactTrackForMirror(payload.track) : null;
+        if (!title && !text) return res.status(400).json({ ok: false, error: 'Введите текст новости' });
+        const sys = await getSystemRow(supabase);
+        const prevNews = Array.isArray(sys.tp?.koda_news) ? sys.tp.koda_news : [];
+        const post = {
+          id: `news_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+          title: title || 'Новости KODA',
+          text,
+          tag,
+          track,
+          author_tg_id: tgId,
+          created_at: Date.now()
+        };
+        const nextNews = [post, ...prevNews].slice(0, 50);
+        await saveSystemRow(supabase, null, { koda_news: nextNews });
+        return res.status(200).json({ ok: true, news: nextNews });
+      }
+
+      if (action === 'admin_delete_news') {
+        if (!isAdmin) return res.status(403).json({ ok: false, error: 'Только для администратора' });
+        const delId = String(payload?.id || '').trim();
+        const sys = await getSystemRow(supabase);
+        const prevNews = Array.isArray(sys.tp?.koda_news) ? sys.tp.koda_news : [];
+        const nextNews = prevNews.filter(n => n && n.id !== delId);
+        await saveSystemRow(supabase, null, { koda_news: nextNews });
+        return res.status(200).json({ ok: true, news: nextNews });
+      }
+
+      if (action === 'community_chat_send') {
+        const text = String(payload?.text || '').trim().slice(0, 500);
+        const track = payload?.track ? compactTrackForMirror(payload.track) : null;
+        if (!text && !track) return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
+        const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
+        const senderName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель';
+        const sys = await getSystemRow(supabase);
+        const prevChat = Array.isArray(sys.tp?.community_chat) ? sys.tp.community_chat : [];
+        const msg = {
+          id: `cm_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+          sender_tg_id: tgId,
+          sender_name: String(senderName).slice(0, 48),
+          avatar_url: String(uRow?.avatar_url || tgUser.photo_url || '').slice(0, 400),
+          is_admin: isAdmin,
+          text,
+          track,
+          created_at: Date.now()
+        };
+        const nextChat = [...prevChat, msg].slice(-80);
+        await saveSystemRow(supabase, null, { community_chat: nextChat });
+        return res.status(200).json({ ok: true, messages: nextChat });
+      }
+
+      if (action === 'community_chat_delete') {
+        const delId = String(payload?.id || '').trim();
+        const sys = await getSystemRow(supabase);
+        const prevChat = Array.isArray(sys.tp?.community_chat) ? sys.tp.community_chat : [];
+        const target = prevChat.find(m => m && m.id === delId);
+        if (!target) return res.status(404).json({ ok: false, error: 'Сообщение не найдено' });
+        if (!isAdmin && Number(target.sender_tg_id) !== tgId) {
+          return res.status(403).json({ ok: false, error: 'Нет прав на удаление' });
+        }
+        const nextChat = prevChat.filter(m => m && m.id !== delId);
+        await saveSystemRow(supabase, null, { community_chat: nextChat });
+        return res.status(200).json({ ok: true, messages: nextChat });
+      }
+
+      /* ==================== PRIVATE DIRECT MESSAGES (FRIENDS DM) ==================== */
+      if (action === 'dm_threads') {
+        const sys = await getSystemRow(supabase);
+        const allThreads = (sys.tp?.dm_threads && typeof sys.tp.dm_threads === 'object') ? sys.tp.dm_threads : {};
+        const myPeers = [];
+        for (const [k, msgs] of Object.entries(allThreads)) {
+          if (!Array.isArray(msgs) || !msgs.length) continue;
+          const parts = k.split('_').map(Number);
+          if (parts.length !== 2) continue;
+          const [a, b] = parts;
+          if (a !== tgId && b !== tgId) continue;
+          const peerId = a === tgId ? b : a;
+          const last = msgs[msgs.length - 1];
+          myPeers.push({ peerId, last });
+        }
+        const peerIds = [...new Set(myPeers.map(x => x.peerId).filter(id => id > 0))];
+        let usersById = {};
+        if (peerIds.length) {
+          const { data: uRows } = await supabase.from('koda_users').select('tg_id, display_name, username, avatar_url').in('tg_id', peerIds);
+          for (const u of uRows || []) usersById[String(u.tg_id)] = u;
+        }
+        const threads = myPeers
+          .map(({ peerId, last }) => {
+            const u = usersById[String(peerId)] || {};
+            return {
+              peer_tg_id: peerId,
+              peer_name: u.display_name || u.username || `User ${peerId}`,
+              peer_username: u.username || '',
+              peer_avatar: u.avatar_url || '',
+              last_text: String(last?.text || (last?.track ? `Трек: ${last.track.artist} — ${last.track.title}` : '')).slice(0, 120),
+              last_sender_tg_id: Number(last?.sender_tg_id || 0),
+              updated_at: Number(last?.created_at || 0)
+            };
+          })
+          .sort((a, b) => b.updated_at - a.updated_at)
+          .slice(0, 40);
+        return res.status(200).json({ ok: true, threads });
+      }
+
+      if (action === 'dm_messages') {
+        const friendId = Number(payload?.friend_tg_id || 0);
+        if (!Number.isFinite(friendId) || friendId <= 0 || friendId === tgId) {
+          return res.status(400).json({ ok: false, error: 'Некорректный собеседник' });
+        }
+        const sys = await getSystemRow(supabase);
+        const allThreads = (sys.tp?.dm_threads && typeof sys.tp.dm_threads === 'object') ? sys.tp.dm_threads : {};
+        const key = dmThreadKey(tgId, friendId);
+        const messages = Array.isArray(allThreads[key]) ? allThreads[key].slice(-60) : [];
+        return res.status(200).json({ ok: true, messages });
+      }
+
+      if (action === 'dm_send') {
+        const friendId = Number(payload?.friend_tg_id || 0);
+        if (!Number.isFinite(friendId) || friendId <= 0 || friendId === tgId) {
+          return res.status(400).json({ ok: false, error: 'Некорректный собеседник' });
+        }
+        const text = String(payload?.text || '').trim().slice(0, 600);
+        const track = payload?.track ? compactTrackForMirror(payload.track) : null;
+        if (!text && !track) return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
+        const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
+        const senderName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель';
+        const sys = await getSystemRow(supabase);
+        const allThreads = (sys.tp?.dm_threads && typeof sys.tp.dm_threads === 'object') ? { ...sys.tp.dm_threads } : {};
+        const key = dmThreadKey(tgId, friendId);
+        const prev = Array.isArray(allThreads[key]) ? allThreads[key] : [];
+        const msg = {
+          id: `dm_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+          sender_tg_id: tgId,
+          sender_name: String(senderName).slice(0, 48),
+          avatar_url: String(uRow?.avatar_url || tgUser.photo_url || '').slice(0, 400),
+          text,
+          track,
+          created_at: Date.now()
+        };
+        allThreads[key] = [...prev, msg].slice(-60);
+        const tKeys = Object.keys(allThreads);
+        if (tKeys.length > 180) {
+          tKeys.sort((a, b) => {
+            const la = Array.isArray(allThreads[a]) && allThreads[a].length ? Number(allThreads[a][allThreads[a].length - 1].created_at || 0) : 0;
+            const lb = Array.isArray(allThreads[b]) && allThreads[b].length ? Number(allThreads[b][allThreads[b].length - 1].created_at || 0) : 0;
+            return lb - la;
+          });
+          for (const oldK of tKeys.slice(180)) delete allThreads[oldK];
+        }
+        await saveSystemRow(supabase, null, { dm_threads: allThreads });
+        return res.status(200).json({ ok: true, messages: allThreads[key] });
       }
 
       if (action === 'create_link_token') {

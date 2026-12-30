@@ -46,6 +46,7 @@ class KodaStore extends ChangeNotifier {
   static const _kDismissedUpdateTag = 'koda_v5_dismissed_update_tag';
   static const _kDeviceId = 'koda_v5_device_id';
   static const _kDismissedRecapMonth = 'koda_v6_dismissed_recap_month';
+  static const _kMomentBookmarks = 'koda_v6_moment_bookmarks';
 
   final KodaApiClient api;
   final KodaAudioEngine audio;
@@ -183,7 +184,10 @@ class KodaStore extends ChangeNotifier {
   KodaJamRoom? _activeJam;
   Timer? _jamPollTimer;
   int _jamLastAppliedRev = 0;
+  String _jamLastReactionId = '';
   bool _applyingRemoteJam = false;
+  final ValueNotifier<KodaJamReaction?> jamReactionNotifier = ValueNotifier<KodaJamReaction?>(null);
+  final Map<String, List<KodaMomentBookmark>> _momentBookmarks = {};
 
   // --- Smart Release Radar & End-of-Month Recap Banner ---
   List<KodaReleaseRadarItem> _releaseRadar = [];
@@ -294,7 +298,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '6.2.0';
+  static const String appVersion = '6.3.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -318,6 +322,96 @@ class KodaStore extends ChangeNotifier {
   KodaJamRoom? get activeJam => _activeJam;
   bool get inJam => _activeJam != null;
   bool get isJamHost => _activeJam != null && _profile != null && _activeJam!.hostTgId == _profile!.id;
+  List<KodaMomentBookmark> momentsForTrack(String trackKey) => List.unmodifiable(_momentBookmarks[trackKey] ?? const []);
+
+  List<KodaDailyVinyl> get dailyVinyls {
+    final genuine = _history.where((e) => !e.skipped && (e.listenedSec >= 25 || (e.completed && e.listenedSec >= 10))).toList();
+    if (genuine.isEmpty) return const [];
+    final byDaySec = <String, int>{};
+    final byDayCnt = <String, int>{};
+    final byDayTracks = <String, Map<String, int>>{};
+    final trackObj = <String, KodaTrack>{};
+    const mShort = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+    const vinylPalette = [0xFFC5FB06, 0xFFA78BFA, 0xFF38BDF8, 0xFFFF6B4A, 0xFFF472B6, 0xFF34D399];
+
+    for (final e in genuine) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(e.playedAtMs);
+      final key = '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      byDaySec[key] = (byDaySec[key] ?? 0) + e.listenedSec;
+      byDayCnt[key] = (byDayCnt[key] ?? 0) + 1;
+      byDayTracks.putIfAbsent(key, () => <String, int>{});
+      byDayTracks[key]![e.track.trackKey] = (byDayTracks[key]![e.track.trackKey] ?? 0) + e.listenedSec;
+      trackObj[e.track.trackKey] = e.track;
+    }
+
+    final keys = byDaySec.keys.toList()..sort((a, b) => b.compareTo(a));
+    final out = <KodaDailyVinyl>[];
+    for (final k in keys) {
+      final minTotal = ((byDaySec[k] ?? 0) / 60).round();
+      if (minTotal < 10 && out.length >= 6) continue;
+      final tMap = byDayTracks[k]!;
+      final topTk = tMap.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+      final parts = k.split('-');
+      final mIdx = (int.tryParse(parts[1]) ?? 1) - 1;
+      final dNum = int.tryParse(parts[2]) ?? 1;
+      final label = '$dNum ${mShort[mIdx.clamp(0, 11).toInt()]}';
+      out.add(KodaDailyVinyl(
+        dateKey: k,
+        dayLabel: label,
+        topTrack: trackObj[topTk]!,
+        totalMinutes: max<int>(1, minTotal),
+        tracksCount: byDayCnt[k] ?? 1,
+        accentArgb: vinylPalette[k.hashCode.abs() % vinylPalette.length],
+      ));
+      if (out.length >= 24) break;
+    }
+    return out;
+  }
+
+  Future<void> addMomentBookmark(KodaTrack track, int positionSec, {String? label}) async {
+    hapticMedium();
+    final safePos = positionSec.clamp(0, max<int>(1, track.duration > 0 ? track.duration : 3600)).toInt();
+    final trimmed = (label ?? '').trim();
+    final cleanLabel = trimmed.isNotEmpty
+        ? trimmed.substring(0, min<int>(trimmed.length, 32))
+        : 'Момент · ${formatDurationSec(safePos)}';
+    final list = List<KodaMomentBookmark>.of(_momentBookmarks[track.trackKey] ?? const []);
+    list.removeWhere((b) => (b.positionSec - safePos).abs() <= 3);
+    list.add(KodaMomentBookmark(
+      trackKey: track.trackKey,
+      positionSec: safePos,
+      label: cleanLabel,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+    ));
+    list.sort((a, b) => a.positionSec.compareTo(b.positionSec));
+    _momentBookmarks[track.trackKey] = list.take(6).toList();
+    notifyListeners();
+    showToast('Момент ${formatDurationSec(safePos)} сохранён');
+    await _persistMomentBookmarks();
+  }
+
+  Future<void> removeMomentBookmark(String trackKey, int positionSec) async {
+    final list = List<KodaMomentBookmark>.of(_momentBookmarks[trackKey] ?? const []);
+    list.removeWhere((b) => b.positionSec == positionSec);
+    if (list.isEmpty) {
+      _momentBookmarks.remove(trackKey);
+    } else {
+      _momentBookmarks[trackKey] = list;
+    }
+    notifyListeners();
+    await _persistMomentBookmarks();
+  }
+
+  Future<void> _persistMomentBookmarks() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = <String, dynamic>{};
+      for (final e in _momentBookmarks.entries) {
+        raw[e.key] = e.value.map((b) => b.toJson()).toList();
+      }
+      await prefs.setString(_kMomentBookmarks, jsonEncode(raw));
+    } catch (_) {}
+  }
   List<KodaReleaseRadarItem> get releaseRadar => List.unmodifiable(_releaseRadar);
   bool get loadingReleaseRadar => _loadingReleaseRadar;
 
@@ -595,42 +689,49 @@ class KodaStore extends ChangeNotifier {
     });
   }
 
-  // ==================== BOOT & RACE-FREE WAVE INITIALIZATION ====================
+  // ==================== INSTANT COLD START + ASYNC NETWORK BOOT ====================
   Future<void> init() async {
-    await offline.init();
-    await _loadLocalState();
+    await initFastLocal();
+    unawaited(initNetworkAsync());
+  }
+
+  Future<void> initFastLocal() async {
+    await Future.wait([
+      offline.init(),
+      _loadLocalState(),
+    ]);
     KodaGateway.configure(
       mode: _settings.proxyMode,
       customUrl: _settings.customProxyUrl,
       proxyCovers: _settings.proxyCovers,
+      localHttpProxy: _settings.localProxyHost,
     );
-    await api.verifyGatewayOnBoot();
     audio.audioFocusMode = _settings.audioFocusMode;
     api.soundcloud.setOverrideClientId(_settings.scClientIdOverride);
     _waveConfig = _waveConfig.copyWith(source: KodaWaveSource.fromId(_settings.waveSource));
-
     _wireAudioStreams();
     unawaited(audio.applyFx(_fx));
-    unawaited(api.pingWorker());
     await _restoreQueueIfConfigured();
+    _bumpThemeIfChanged();
+    notifyListeners();
+  }
 
-    // FIX FOR V4 BOOT RACE: wait up to 3.5s for cloud library BEFORE building first wave!
+  Future<void> initNetworkAsync() async {
+    await api.verifyGatewayOnBoot().timeout(const Duration(milliseconds: 1600), onTimeout: () {});
+    unawaited(api.pingWorker());
     if (_sessionToken.isNotEmpty) {
-      await syncCloudLibrary().timeout(const Duration(milliseconds: 3500), onTimeout: () {});
+      await syncCloudLibrary().timeout(const Duration(milliseconds: 2200), onTimeout: () {});
     }
-
     unawaited(refreshWave(startPlayback: false));
     unawaited(loadChart('RU'));
     unawaited(loadHomeDiscovery());
     unawaited(loadReleaseRadar());
-    _bumpThemeIfChanged();
     unawaited(_syncNativeWidget());
     unawaited(_refreshSceneCovers());
     unawaited(checkForUpdates(manual: false));
     if (_settings.smartWifiOffline) {
       unawaited(_runSmartWifiOfflineSync());
     }
-    notifyListeners();
   }
 
   Future<void> completeOnboarding(List<String> selectedArtists) async {
@@ -706,6 +807,23 @@ class KodaStore extends ChangeNotifier {
       _lastUpdateCheckMs = prefs.getInt(_kLastUpdateCheckMs) ?? 0;
       _dismissedUpdateTag = prefs.getString(_kDismissedUpdateTag) ?? '';
       _dismissedRecapMonthKey = prefs.getString(_kDismissedRecapMonth) ?? '';
+      final mbRaw = prefs.getString(_kMomentBookmarks);
+      if (mbRaw != null && mbRaw.isNotEmpty) {
+        try {
+          final dec = jsonDecode(mbRaw);
+          if (dec is Map) {
+            _momentBookmarks.clear();
+            dec.forEach((k, v) {
+              if (v is List) {
+                _momentBookmarks[k.toString()] = v
+                    .whereType<Map>()
+                    .map((m) => KodaMomentBookmark.fromJson(Map<String, dynamic>.from(m)))
+                    .toList();
+              }
+            });
+          }
+        } catch (_) {}
+      }
       var devId = prefs.getString(_kDeviceId) ?? '';
       if (devId.isEmpty) {
         final rnd = Random();
@@ -1235,7 +1353,7 @@ class KodaStore extends ChangeNotifier {
         ..._dislikedTrackKeys,
         ...prevWaveKeys,
         ..._servedWaveKeys.take(180),
-        ...profile.cooldownKeys(nowMs, _waveConfig.antiRepeatHours).take(90),
+        ...profile.cooldownKeys(nowMs, _settings.waveNoRepeatsWeek ? 168 : _waveConfig.antiRepeatHours).take(_settings.waveNoRepeatsWeek ? 240 : 90),
       };
       final strictExclTa = <String>{
         ..._dislikedTitleArtistKeys,
@@ -1309,6 +1427,7 @@ class KodaStore extends ChangeNotifier {
         } else if (_queue.isEmpty) {
           _queue = List.of(_waveTracks);
           unawaited(_prewarmTrack(_waveTracks.first));
+          if (_waveTracks.length > 1) unawaited(_prewarmTrack(_waveTracks[1]));
         } else if (syncActiveWaveQueue && _playContext.startsWith('Моя волна') && _queueIndex < _queue.length) {
           // Live-update upcoming wave tail without interrupting the currently playing track!
           final playedAndCur = _queue.sublist(0, _queueIndex + 1);
@@ -1318,6 +1437,7 @@ class KodaStore extends ChangeNotifier {
           unawaited(_prefetchNextTrack());
         } else if (_waveTracks.isNotEmpty) {
           unawaited(_prewarmTrack(_waveTracks.first));
+          if (_waveTracks.length > 1) unawaited(_prewarmTrack(_waveTracks[1]));
         }
       } else if (harvested.networkError) {
         _isOfflineMode = true;
@@ -1584,13 +1704,13 @@ class KodaStore extends ChangeNotifier {
     }
   }
 
-  Future<void> playTracks(List<KodaTrack> tracks, int index, {String contextLabel = 'Моя волна'}) async {
+  Future<void> playTracks(List<KodaTrack> tracks, int index, {String contextLabel = 'Моя волна', Duration? startAt}) async {
     if (tracks.isEmpty) return;
     _recordCurrentOutcome(skipped: false);
     _queue = List<KodaTrack>.of(tracks);
     _queueIndex = index.clamp(0, _queue.length - 1);
     _playContext = contextLabel;
-    await _startCurrentTrack(autoPlay: true);
+    await _startCurrentTrack(autoPlay: true, startAt: startAt);
   }
 
   Future<void> playQueueAt(int index) async {
@@ -1916,6 +2036,9 @@ class KodaStore extends ChangeNotifier {
       }
       final info = await _prewarmTrack(nextTr);
       if (seq != _playSeq || info == null) return;
+      if (_queueIndex + 2 < _queue.length) {
+        unawaited(_prewarmTrack(_queue[_queueIndex + 2]));
+      }
       final preUrl = KodaGateway.rewriteStreamUrl(info.url);
       if (wantDualDeck) {
         unawaited(audio.prepareNextDeck(trackKey: nextTr.trackKey, streamUrl: preUrl));
@@ -3359,6 +3482,7 @@ class KodaStore extends ChangeNotifier {
     final prevWifiOffline = _settings.smartWifiOffline;
     final proxyChanged = _settings.proxyMode != next.proxyMode ||
         _settings.customProxyUrl != next.customProxyUrl ||
+        _settings.localProxyHost != next.localProxyHost ||
         _settings.proxyCovers != next.proxyCovers;
     _settings = next;
     _currentTrackUncensored = next.uncensoredMode;
@@ -3366,6 +3490,7 @@ class KodaStore extends ChangeNotifier {
       mode: next.proxyMode,
       customUrl: next.customProxyUrl,
       proxyCovers: next.proxyCovers,
+      localHttpProxy: next.localProxyHost,
     );
     if (proxyChanged) {
       api.soundcloud.resetFailureCooldown();
@@ -3551,6 +3676,20 @@ class KodaStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<({List<KodaJamRoom> publicJams, List<KodaNewsPost> news, List<KodaChatMessage> chat})> fetchCommunityFeed() =>
+      api.fetchCommunityFeed(sessionToken: _sessionToken);
+  Future<List<KodaNewsPost>?> adminPostNews({required String title, required String text, String tag = 'KODA', KodaTrack? track}) =>
+      api.adminPostNews(_sessionToken, title: title, text: text, tag: tag, track: track);
+  Future<List<KodaNewsPost>?> adminDeleteNews(String id) => api.adminDeleteNews(_sessionToken, id);
+  Future<List<KodaChatMessage>?> sendCommunityChat({required String text, KodaTrack? track}) =>
+      api.sendCommunityChat(_sessionToken, text: text, track: track);
+  Future<List<KodaChatMessage>?> deleteCommunityChat(String id) => api.deleteCommunityChat(_sessionToken, id);
+  Future<List<KodaDmThread>> fetchDmThreads() => _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmThreads(_sessionToken);
+  Future<List<KodaChatMessage>> fetchDmMessages(int friendTgId) =>
+      _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmMessages(_sessionToken, friendTgId);
+  Future<List<KodaChatMessage>?> sendDmMessage(int friendTgId, {required String text, KodaTrack? track}) =>
+      api.sendDmMessage(_sessionToken, friendTgId, text: text, track: track);
+
   Future<Map<String, dynamic>?> fetchAdminDashboard() => api.fetchAdminDashboard(_sessionToken);
   Future<void> adminSetMaintenance({required bool maintenance, required String title, required String message, required String eta, required bool autoApproveTracks}) async {
     await api.adminSetMaintenance(_sessionToken, maintenance: maintenance, title: title, message: message, eta: eta, autoApproveTracks: autoApproveTracks);
@@ -3561,7 +3700,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '6.2.0',
+        'version': '6.3.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),
@@ -3657,7 +3796,19 @@ class KodaStore extends ChangeNotifier {
   }
 
   // ==================== BLEND & JAM (SHARED LISTENING WITH FRIENDS) ====================
-  Future<KodaPlaylist> createBlendWithFriend(KodaFriendProfile fp) async {
+  Future<void> savePlaylistToLibrary(KodaPlaylist pl) async {
+    hapticMedium();
+    _playlists.removeWhere((p) => p.id == pl.id);
+    _playlists.insert(0, pl);
+    notifyListeners();
+    await _persistLocalState();
+    if (_sessionToken.isNotEmpty) {
+      unawaited(api.savePlaylist(_sessionToken, pl));
+    }
+    showToast('Сохранено в «Мои плейлисты»');
+  }
+
+  Future<KodaPlaylist> createBlendWithFriend(KodaFriendProfile fp, {bool saveImmediately = false}) async {
     hapticMedium();
     final myPool = <KodaTrack>[..._likes.take(20), ...recentTracks.take(12)];
     final friendPool = <KodaTrack>[...fp.recentLikes.take(20)];
@@ -3700,18 +3851,19 @@ class KodaStore extends ChangeNotifier {
       tracks: blended,
       isPublic: true,
     );
-    _playlists.removeWhere((p) => p.id == blendId);
-    _playlists.insert(0, pl);
-    notifyListeners();
-    await _persistLocalState();
-    if (_sessionToken.isNotEmpty) {
-      unawaited(api.savePlaylist(_sessionToken, pl));
+    if (saveImmediately) {
+      await savePlaylistToLibrary(pl);
+    } else {
+      showToast('Blend собран (${blended.length} треков)');
     }
-    showToast('Плейлист Blend создан (${blended.length} треков)');
     return pl;
   }
 
-  Future<({KodaJamRoom? room, String? error})> startJam({String? title}) async {
+  Future<({KodaJamRoom? room, String? error})> startJam({
+    String? title,
+    bool isPublic = false,
+    int maxMembers = 8,
+  }) async {
     if (_sessionToken.isEmpty) {
       return (room: null, error: 'Войдите в KODA ID для запуска Jam');
     }
@@ -3724,6 +3876,8 @@ class KodaStore extends ChangeNotifier {
     final res = await api.jamCreate(
       _sessionToken,
       title: title,
+      isPublic: isPublic,
+      maxMembers: maxMembers,
       track: cur,
       queue: qSlice,
       queueIndex: relIdx,
@@ -3733,11 +3887,40 @@ class KodaStore extends ChangeNotifier {
     if (res.room != null) {
       _activeJam = res.room;
       _jamLastAppliedRev = res.room!.rev;
+      _jamLastReactionId = res.room!.lastReaction?.id ?? '';
       _startJamPolling();
       notifyListeners();
       showToast('Эфир Jam запущен · Код ${res.room!.code}');
     }
     return res;
+  }
+
+  Future<void> setJamPublic(bool isPublic) async {
+    final jam = _activeJam;
+    if (jam == null || _sessionToken.isEmpty || !isJamHost) return;
+    hapticSelection();
+    final updated = await api.jamTogglePublic(_sessionToken, jam.code, isPublic);
+    if (updated != null && _activeJam?.code == jam.code) {
+      _activeJam = updated;
+      notifyListeners();
+      showToast(isPublic ? 'Эфир виден в Сообществе' : 'Эфир скрыт — вход только по коду');
+    }
+  }
+
+  Future<void> sendJamReaction({String colorHex = '#C5FB06', String lyricLine = ''}) async {
+    final jam = _activeJam;
+    if (jam == null || _sessionToken.isEmpty) return;
+    hapticLight();
+    final updated = await api.jamReact(_sessionToken, code: jam.code, colorHex: colorHex, lyricLine: lyricLine);
+    if (updated != null && _activeJam?.code == jam.code) {
+      _activeJam = updated;
+      final rx = updated.lastReaction;
+      if (rx != null && rx.id.isNotEmpty) {
+        _jamLastReactionId = rx.id;
+        jamReactionNotifier.value = rx;
+      }
+      notifyListeners();
+    }
   }
 
   Future<({KodaJamRoom? room, String? error})> joinJam({String? code, int? hostTgId}) async {
@@ -3772,7 +3955,7 @@ class KodaStore extends ChangeNotifier {
 
   void _startJamPolling() {
     _jamPollTimer?.cancel();
-    _jamPollTimer = Timer.periodic(const Duration(milliseconds: 2800), (_) {
+    _jamPollTimer = Timer.periodic(const Duration(milliseconds: 1800), (_) {
       unawaited(_pollJamOnce());
     });
   }
@@ -3814,6 +3997,15 @@ class KodaStore extends ChangeNotifier {
     }
     if (res.room != null && _activeJam?.code == jam.code) {
       _activeJam = res.room;
+      final rx = res.room!.lastReaction;
+      if (rx != null && rx.id.isNotEmpty && rx.id != _jamLastReactionId) {
+        final ageMs = DateTime.now().millisecondsSinceEpoch - rx.ts;
+        _jamLastReactionId = rx.id;
+        if (ageMs >= -5000 && ageMs < 15000) {
+          jamReactionNotifier.value = rx;
+          hapticLight();
+        }
+      }
       if (res.room!.rev > _jamLastAppliedRev) {
         await _applyRemoteJamState(res.room!);
       }
@@ -3844,7 +4036,7 @@ class KodaStore extends ChangeNotifier {
           startAt: Duration(seconds: targetPosSec),
         );
       } else {
-        if ((positionNotifier.value.inSeconds - targetPosSec).abs() >= 3) {
+        if ((positionNotifier.value.inSeconds - targetPosSec).abs() >= 2) {
           positionNotifier.value = Duration(seconds: targetPosSec);
           await audio.seek(Duration(seconds: targetPosSec));
         }
@@ -3864,6 +4056,8 @@ class KodaStore extends ChangeNotifier {
     _jamPollTimer?.cancel();
     _jamPollTimer = null;
     _activeJam = null;
+    _jamLastReactionId = '';
+    jamReactionNotifier.value = null;
     _sessionToken = '';
     _profile = null;
     _profileDirty = false;

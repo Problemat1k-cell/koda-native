@@ -42,9 +42,23 @@ class _KodaRecognizeSheetState extends State<KodaRecognizeSheet> with SingleTick
 
   @override
   void dispose() {
+    if (_listening) {
+      unawaited(KodaSecureStorage.cancelAudioRecording());
+    }
     _pulseCtrl.dispose();
     _lyricCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _stopListening() async {
+    if (!_listening) return;
+    widget.store.hapticLight();
+    _pulseCtrl.stop();
+    setState(() {
+      _listening = false;
+      _statusText = 'Запись остановлена. Нажмите на микрофон снова или введите строчку.';
+    });
+    await KodaSecureStorage.cancelAudioRecording();
   }
 
   Future<void> _startListening() async {
@@ -59,12 +73,12 @@ class _KodaRecognizeSheetState extends State<KodaRecognizeSheet> with SingleTick
       _analyzing = false;
       _matchedTrack = null;
       _lyricMatches = const [];
-      _statusText = 'Слушаем музыку вокруг (5 сек)...';
+      _statusText = 'Слушаем музыку вокруг (6.5 сек)... Нажмите на стоп, чтобы отменить';
     });
     _pulseCtrl.repeat();
 
-    final rec = await KodaSecureStorage.recordAudioSnippet(durationMs: 5500);
-    if (!mounted) return;
+    final rec = await KodaSecureStorage.recordAudioSnippet(durationMs: 6500);
+    if (!mounted || rec.cancelled) return;
     if (rec.audioBase64 == null) {
       _pulseCtrl.stop();
       setState(() {
@@ -211,23 +225,31 @@ class _KodaRecognizeSheetState extends State<KodaRecognizeSheet> with SingleTick
                         ),
                       KodaTapScale(
                         scale: 0.92,
-                        onTap: (_listening || _analyzing) ? null : _startListening,
+                        onTap: _analyzing ? null : (_listening ? _stopListening : _startListening),
                         child: Container(
                           width: 76,
                           height: 76,
                           decoration: BoxDecoration(
-                            color: (_listening || _analyzing) ? p.lime : p.surface2,
+                            color: _listening ? p.danger : (_analyzing ? p.lime : p.surface2),
                             shape: BoxShape.circle,
-                            border: Border.all(color: (_listening || _analyzing) ? p.lime : p.borderHi, width: 1.4),
+                            border: Border.all(
+                              color: _listening ? p.danger : (_analyzing ? p.lime : p.borderHi),
+                              width: 1.4,
+                            ),
                           ),
                           child: Center(
                             child: _analyzing
                                 ? SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.4, color: p.onLime))
-                                : KodaVectorIcon(
-                                    KodaIcon.mic,
-                                    size: 30,
-                                    color: _listening ? p.onLime : p.lime,
-                                  ),
+                                : (_listening
+                                    ? Container(
+                                        width: 22,
+                                        height: 22,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                      )
+                                    : KodaVectorIcon(KodaIcon.mic, size: 30, color: p.lime)),
                           ),
                         ),
                       ),

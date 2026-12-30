@@ -300,6 +300,17 @@ class _KodaWaveStudioScreenState extends State<KodaWaveStudioScreen> {
                       Divider(height: 20, color: p.border),
                       _toggleRow(
                         p,
+                        'Без повторов недели (7 дней)',
+                        'Убирать из Волны всё, что уже играло за последние 7 дней',
+                        widget.store.settings.waveNoRepeatsWeek,
+                        (v) {
+                          widget.store.updateSettings(widget.store.settings.copyWith(waveNoRepeatsWeek: v));
+                          setState(() {});
+                        },
+                      ),
+                      Divider(height: 20, color: p.border),
+                      _toggleRow(
+                        p,
                         'Без ИИ-треков и тайп-битов',
                         'Отсеивать клипы, стримы и пустые биты',
                         _draft.noAiTracks,

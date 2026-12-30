@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_icons.dart';
@@ -1348,6 +1349,8 @@ class KodaSettingsProxyScreen extends StatefulWidget {
 
 class _KodaSettingsProxyScreenState extends State<KodaSettingsProxyScreen> {
   late final TextEditingController _proxyCtrl;
+  late final TextEditingController _vlessCtrl;
+  late final TextEditingController _localProxyCtrl;
   late final TextEditingController _scIdCtrl;
   bool _testingGateway = false;
   String? _gatewayStatus;
@@ -1372,20 +1375,41 @@ class _KodaSettingsProxyScreenState extends State<KodaSettingsProxyScreen> {
   void initState() {
     super.initState();
     _proxyCtrl = TextEditingController(text: widget.store.settings.customProxyUrl);
+    _vlessCtrl = TextEditingController(text: widget.store.settings.vlessKey);
+    _localProxyCtrl = TextEditingController(text: widget.store.settings.localProxyHost);
     _scIdCtrl = TextEditingController(text: widget.store.settings.scClientIdOverride);
   }
 
   @override
   void dispose() {
     _proxyCtrl.dispose();
+    _vlessCtrl.dispose();
+    _localProxyCtrl.dispose();
     _scIdCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _openInVlessClient(String schemePrefix, String rawKey) async {
+    final enc = Uri.encodeComponent(rawKey.trim());
+    final uri = Uri.tryParse('$schemePrefix$enc');
+    if (uri != null) {
+      try {
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (!ok) {
+          await Clipboard.setData(ClipboardData(text: rawKey.trim()));
+          widget.store.showToast('Ключ VLESS скопирован — вставьте его в VPN-клиент');
+        }
+      } catch (_) {
+        await Clipboard.setData(ClipboardData(text: rawKey.trim()));
+        widget.store.showToast('Ключ VLESS скопирован — вставьте его в VPN-клиент');
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return KodaSettingsSubPage(
-      title: 'Прокси',
+      title: 'Сеть и VLESS',
       store: widget.store,
       bodyBuilder: (ctx, p) {
         final s = widget.store.settings;
@@ -1488,6 +1512,145 @@ class _KodaSettingsProxyScreenState extends State<KodaSettingsProxyScreen> {
                   subtitle: 'Загружать обложки SoundCloud / YouTube / Deezer через шлюз без VPN',
                   value: s.proxyCovers,
                   onChanged: (v) => widget.store.updateSettings(s.copyWith(proxyCovers: v)),
+                ),
+              ],
+            ),
+          ),
+
+          const KodaSettingsGroupLabel('VLESS-ключ и локальный прокси'),
+          KodaCard(
+            radius: 20,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Ваш ключ VLESS (vless://)', style: KodaType.title(p.text, size: 14.5)),
+                const SizedBox(height: 4),
+                Text(
+                  'Сохраните ключ VLESS для быстрого запуска в V2RayTun / Happ / Streisand. Если провайдер режет sslip.io — укажите свой домен выше или включите VLESS.',
+                  style: KodaType.caption(p.text3, size: 11.5),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _vlessCtrl,
+                        keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
+                        style: KodaType.monoStyle(p.text, size: 11.5),
+                        decoration: InputDecoration(
+                          hintText: 'vless://uuid@host:443?security=reality...',
+                          hintStyle: KodaType.monoStyle(p.text3, size: 11),
+                          filled: true,
+                          fillColor: p.surface2,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    KodaPill(
+                      label: 'OK',
+                      height: 38,
+                      active: true,
+                      onTap: () {
+                        final raw = _vlessCtrl.text.trim();
+                        if (raw.isNotEmpty && KodaVlessConfig.tryParse(raw) == null) {
+                          widget.store.showToast('Неверный формат ключа (должен начинаться с vless://)');
+                          return;
+                        }
+                        widget.store.updateSettings(s.copyWith(vlessKey: raw));
+                        widget.store.showToast(raw.isEmpty ? 'Ключ VLESS очищен' : 'Ключ VLESS сохранён');
+                      },
+                    ),
+                  ],
+                ),
+                Builder(
+                  builder: (_) {
+                    final parsed = KodaVlessConfig.tryParse(s.vlessKey);
+                    if (parsed == null) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: p.lime.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(13),
+                              border: Border.all(color: p.lime.withValues(alpha: 0.40), width: 0.8),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(parsed.remark, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.lime, size: 13.5, weight: FontWeight.w700)),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${parsed.host}:${parsed.port} · ${parsed.security.toUpperCase()} · SNI: ${parsed.sni}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: KodaType.monoStyle(p.text2, size: 10.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 7,
+                            children: [
+                              KodaPill(label: 'V2RayTun', height: 30, active: true, limeActive: true, onTap: () => _openInVlessClient('v2raytun://import/', parsed.rawUri)),
+                              KodaPill(label: 'Happ', height: 30, active: true, limeActive: true, onTap: () => _openInVlessClient('happ://add/', parsed.rawUri)),
+                              KodaPill(label: 'Streisand', height: 30, active: true, limeActive: true, onTap: () => _openInVlessClient('streisand://import/', parsed.rawUri)),
+                              KodaPill(
+                                label: 'Копировать',
+                                height: 30,
+                                onTap: () {
+                                  Clipboard.setData(ClipboardData(text: parsed.rawUri));
+                                  widget.store.showToast('Ключ VLESS скопирован');
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                Divider(height: 24, color: p.border),
+                Text('Локальный HTTP-прокси (если запущен Xray/Happ)', style: KodaType.title(p.text, size: 13.5)),
+                const SizedBox(height: 4),
+                Text('Например 127.0.0.1:10809 — направит трафик KODA через локальный туннель', style: KodaType.caption(p.text3, size: 11.5)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _localProxyCtrl,
+                        keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
+                        style: KodaType.monoStyle(p.text, size: 12),
+                        decoration: InputDecoration(
+                          hintText: '127.0.0.1:10809 (пусто = выкл)',
+                          hintStyle: KodaType.monoStyle(p.text3, size: 11.5),
+                          filled: true,
+                          fillColor: p.surface2,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    KodaPill(
+                      label: 'OK',
+                      height: 38,
+                      active: true,
+                      onTap: () {
+                        widget.store.updateSettings(s.copyWith(localProxyHost: _localProxyCtrl.text.trim()));
+                        widget.store.showToast(_localProxyCtrl.text.trim().isEmpty ? 'Локальный прокси выключен' : 'Локальный прокси применён');
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -779,6 +779,8 @@ final class KodaSystemPlugin {
   private static var pathMonitor: NWPathMonitor?
   private static var wifiConnected: Bool = false
   private static var activeRecorder: AVAudioRecorder?
+  private static var activeRecordResult: FlutterResult?
+  private static var activeRecordWorkItem: DispatchWorkItem?
   private static var wasInBackground: Bool = false
   private static var resignedAt: Date?
 
@@ -824,8 +826,11 @@ final class KodaSystemPlugin {
         }
       case "recordAudioSnippet":
         let args = call.arguments as? [String: Any]
-        let durationMs = (args?["durationMs"] as? Int) ?? 5500
+        let durationMs = (args?["durationMs"] as? Int) ?? 6500
         KodaSystemPlugin.recordAudioSnippet(durationMs: durationMs, result: result)
+      case "cancelAudioRecording":
+        KodaSystemPlugin.cancelAudioRecording()
+        result(true)
       case "updateWidget":
         if let args = call.arguments as? [String: Any] {
           let title = args["title"] as? String ?? "Моя волна"
@@ -921,8 +926,34 @@ final class KodaSystemPlugin {
     }
   }
 
+  private static func cancelAudioRecordingOnMain() {
+    activeRecordWorkItem?.cancel()
+    activeRecordWorkItem = nil
+    activeRecorder?.stop()
+    activeRecorder = nil
+    let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_rec.m4a")
+    try? FileManager.default.removeItem(at: outUrl)
+    let session = AVAudioSession.sharedInstance()
+    try? session.setCategory(.playback, mode: .default, options: [])
+    try? session.setActive(true)
+    if let pending = activeRecordResult {
+      activeRecordResult = nil
+      pending(["cancelled": true])
+    }
+  }
+
+  private static func cancelAudioRecording() {
+    if Thread.isMainThread {
+      cancelAudioRecordingOnMain()
+    } else {
+      DispatchQueue.main.async {
+        cancelAudioRecordingOnMain()
+      }
+    }
+  }
+
   private static func recordAudioSnippet(durationMs: Int, result: @escaping FlutterResult) {
-    let clampedMs = max(2500, min(8000, durationMs))
+    let clampedMs = max(2500, min(9000, durationMs))
     let session = AVAudioSession.sharedInstance()
     requestMicPermission { granted in
       guard granted else {
@@ -932,34 +963,42 @@ final class KodaSystemPlugin {
         return
       }
       DispatchQueue.main.async {
+        cancelAudioRecordingOnMain()
         let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_rec.m4a")
         try? FileManager.default.removeItem(at: outUrl)
         do {
-          try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+          try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
           try session.setActive(true)
           let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 22050,
+            AVSampleRateKey: 44100,
             AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 48000,
-            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
+            AVEncoderBitRateKey: 96000,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
           ]
           let rec = try AVAudioRecorder(url: outUrl, settings: settings)
           activeRecorder = rec
+          activeRecordResult = result
           rec.record()
-          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(clampedMs)) {
+          let item = DispatchWorkItem {
+            guard activeRecorder === rec else { return }
             rec.stop()
             activeRecorder = nil
+            activeRecordWorkItem = nil
+            let cb = activeRecordResult
+            activeRecordResult = nil
             let data = try? Data(contentsOf: outUrl)
             try? FileManager.default.removeItem(at: outUrl)
             try? session.setCategory(.playback, mode: .default, options: [])
             try? session.setActive(true)
             if let d = data, !d.isEmpty {
-              result(["base64": d.base64EncodedString()])
+              cb?(["base64": d.base64EncodedString()])
             } else {
-              result(["error": "Не удалось записать аудиофрагмент"])
+              cb?(["error": "Не удалось записать аудиофрагмент"])
             }
           }
+          activeRecordWorkItem = item
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(clampedMs), execute: item)
         } catch {
           try? session.setCategory(.playback, mode: .default, options: [])
           try? session.setActive(true)
@@ -1328,9 +1367,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.2.0</string>
+    <string>6.3.0</string>
     <key>CFBundleVersion</key>
-    <string>620</string>
+    <string>630</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

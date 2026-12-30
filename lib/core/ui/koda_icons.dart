@@ -162,84 +162,137 @@ class _KodaIconPainter extends CustomPainter {
     final fl = Paint()
       ..color = color
       ..style = PaintingStyle.fill;
+    final volFill = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color.lerp(color, Colors.white, 0.28)!,
+          color,
+          Color.lerp(color, Colors.black, 0.22)!,
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height))
+      ..style = PaintingStyle.fill;
+    final volRim = Paint()
+      ..color = Colors.white.withValues(alpha: 0.34)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.85 * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     final duo = Paint()
-      ..color = color.withValues(alpha: 0.16)
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [color.withValues(alpha: 0.28), color.withValues(alpha: 0.09)],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height))
       ..style = PaintingStyle.fill;
     final duoHi = Paint()
-      ..color = color.withValues(alpha: 0.28)
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [color.withValues(alpha: 0.42), color.withValues(alpha: 0.16)],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height))
       ..style = PaintingStyle.fill;
 
     switch (icon) {
       case KodaIcon.home:
         final house = Path()
-          ..moveTo(3.5 * s, 10.6 * s)
-          ..quadraticBezierTo(3.5 * s, 9.2 * s, 4.7 * s, 8.3 * s)
-          ..lineTo(10.5 * s, 3.8 * s)
-          ..quadraticBezierTo(12.0 * s, 2.7 * s, 13.5 * s, 3.8 * s)
-          ..lineTo(19.3 * s, 8.3 * s)
-          ..quadraticBezierTo(20.5 * s, 9.2 * s, 20.5 * s, 10.6 * s)
-          ..lineTo(20.5 * s, 17.6 * s)
-          ..quadraticBezierTo(20.5 * s, 20.4 * s, 17.7 * s, 20.4 * s)
-          ..lineTo(6.3 * s, 20.4 * s)
-          ..quadraticBezierTo(3.5 * s, 20.4 * s, 3.5 * s, 17.6 * s)
+          ..moveTo(3.2 * s, 10.9 * s)
+          ..quadraticBezierTo(3.2 * s, 9.2 * s, 4.6 * s, 8.1 * s)
+          ..lineTo(10.3 * s, 3.5 * s)
+          ..quadraticBezierTo(12.0 * s, 2.2 * s, 13.7 * s, 3.5 * s)
+          ..lineTo(19.4 * s, 8.1 * s)
+          ..quadraticBezierTo(20.8 * s, 9.2 * s, 20.8 * s, 10.9 * s)
+          ..lineTo(20.8 * s, 17.6 * s)
+          ..quadraticBezierTo(20.8 * s, 20.6 * s, 17.8 * s, 20.6 * s)
+          ..lineTo(6.2 * s, 20.6 * s)
+          ..quadraticBezierTo(3.2 * s, 20.6 * s, 3.2 * s, 17.6 * s)
           ..close();
         if (filled) {
-          canvas.drawPath(house, fl);
+          canvas.drawPath(house, volFill);
+          canvas.drawPath(house, volRim);
           canvas.drawRRect(
-            RRect.fromRectAndRadius(Rect.fromLTWH(9.4 * s, 14.5 * s, 5.2 * s, 2.2 * s), Radius.circular(1.1 * s)),
-            Paint()..color = Colors.black.withValues(alpha: 0.72),
+            RRect.fromRectAndRadius(Rect.fromLTWH(9.1 * s, 14.3 * s, 5.8 * s, 2.5 * s), Radius.circular(1.25 * s)),
+            Paint()..color = Colors.black.withValues(alpha: 0.78),
           );
         } else {
           canvas.drawPath(house, duo);
-          canvas.drawPath(house, st);
+          canvas.drawPath(house, st..strokeWidth = 2.0 * s);
           canvas.drawLine(Offset(9.6 * s, 16.0 * s), Offset(14.4 * s, 16.0 * s), st);
         }
         break;
 
       case KodaIcon.library:
-        // Stacked vinyl sleeve / media shelf silhouette
-        final back = RRect.fromRectAndRadius(Rect.fromLTWH(5.6 * s, 3.6 * s, 12.8 * s, 3.2 * s), Radius.circular(1.6 * s));
-        final front = RRect.fromRectAndRadius(Rect.fromLTWH(3.4 * s, 7.6 * s, 17.2 * s, 12.6 * s), Radius.circular(3.6 * s));
+        final tab = Path()
+          ..moveTo(4.0 * s, 8.4 * s)
+          ..lineTo(4.0 * s, 6.2 * s)
+          ..quadraticBezierTo(4.0 * s, 4.2 * s, 6.0 * s, 4.2 * s)
+          ..lineTo(9.8 * s, 4.2 * s)
+          ..quadraticBezierTo(11.0 * s, 4.2 * s, 11.8 * s, 5.2 * s)
+          ..lineTo(13.0 * s, 6.6 * s)
+          ..lineTo(18.0 * s, 6.6 * s)
+          ..quadraticBezierTo(20.2 * s, 6.6 * s, 20.2 * s, 8.8 * s)
+          ..lineTo(20.2 * s, 17.6 * s)
+          ..quadraticBezierTo(20.2 * s, 20.0 * s, 17.8 * s, 20.0 * s)
+          ..lineTo(6.2 * s, 20.0 * s)
+          ..quadraticBezierTo(3.8 * s, 20.0 * s, 3.8 * s, 17.6 * s)
+          ..close();
         if (filled) {
-          canvas.drawRRect(back, duoHi);
-          canvas.drawRRect(front, fl);
-          canvas.drawCircle(Offset(12.0 * s, 13.9 * s), 2.3 * s, Paint()..color = Colors.black.withValues(alpha: 0.72));
+          canvas.drawPath(tab, volFill);
+          canvas.drawPath(tab, volRim);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(Rect.fromLTWH(7.4 * s, 12.2 * s, 9.2 * s, 2.2 * s), Radius.circular(1.1 * s)),
+            Paint()..color = Colors.black.withValues(alpha: 0.72),
+          );
         } else {
-          canvas.drawLine(Offset(7.2 * s, 4.6 * s), Offset(16.8 * s, 4.6 * s), st);
-          canvas.drawRRect(front, duo);
-          canvas.drawRRect(front, st);
-          canvas.drawCircle(Offset(12.0 * s, 13.9 * s), 2.1 * s, stThin);
+          canvas.drawPath(tab, duo);
+          canvas.drawPath(tab, st..strokeWidth = 1.95 * s);
+          canvas.drawLine(Offset(7.6 * s, 13.0 * s), Offset(16.4 * s, 13.0 * s), stThin);
         }
         break;
 
       case KodaIcon.search:
-        final lens = Offset(10.6 * s, 10.6 * s);
+        final lens = Offset(10.5 * s, 10.5 * s);
         if (filled) {
-          canvas.drawCircle(lens, 6.8 * s, duoHi);
+          canvas.drawCircle(lens, 7.0 * s, volFill);
+          canvas.drawCircle(lens, 4.0 * s, Paint()..color = Colors.black.withValues(alpha: 0.76));
+          canvas.drawCircle(lens, 7.0 * s, volRim);
+          canvas.drawLine(
+            Offset(15.6 * s, 15.6 * s),
+            Offset(20.5 * s, 20.5 * s),
+            Paint()
+              ..color = color
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 3.0 * s
+              ..strokeCap = StrokeCap.round,
+          );
         } else {
-          canvas.drawCircle(lens, 6.6 * s, duo);
+          canvas.drawCircle(lens, 6.7 * s, duo);
+          canvas.drawCircle(lens, 6.7 * s, st..strokeWidth = 2.0 * s);
+          canvas.drawLine(Offset(15.6 * s, 15.6 * s), Offset(20.4 * s, 20.4 * s), st..strokeWidth = 2.25 * s);
         }
-        canvas.drawCircle(lens, 6.6 * s, st..strokeWidth = (filled ? 2.35 : strokeWidth) * s);
-        canvas.drawLine(Offset(15.6 * s, 15.6 * s), Offset(20.4 * s, 20.4 * s), st..strokeWidth = (filled ? 2.5 : 2.1) * s);
         break;
 
       case KodaIcon.profile:
+        final body = Path()
+          ..moveTo(4.2 * s, 20.2 * s)
+          ..cubicTo(4.2 * s, 15.3 * s, 7.6 * s, 13.6 * s, 12.0 * s, 13.6 * s)
+          ..cubicTo(16.4 * s, 13.6 * s, 19.8 * s, 15.3 * s, 19.8 * s, 20.2 * s)
+          ..close();
         if (filled) {
-          canvas.drawCircle(Offset(12.0 * s, 8.1 * s), 4.1 * s, fl);
-          final body = Path()
-            ..moveTo(4.4 * s, 20.2 * s)
-            ..cubicTo(4.4 * s, 15.6 * s, 7.8 * s, 14.0 * s, 12.0 * s, 14.0 * s)
-            ..cubicTo(16.2 * s, 14.0 * s, 19.6 * s, 15.6 * s, 19.6 * s, 20.2 * s)
-            ..close();
-          canvas.drawPath(body, fl);
+          canvas.drawCircle(Offset(12.0 * s, 7.8 * s), 4.3 * s, volFill);
+          canvas.drawCircle(Offset(12.0 * s, 7.8 * s), 4.3 * s, volRim);
+          canvas.drawPath(body, volFill);
+          canvas.drawPath(body, volRim);
         } else {
-          canvas.drawCircle(Offset(12.0 * s, 8.2 * s), 3.8 * s, duo);
-          canvas.drawCircle(Offset(12.0 * s, 8.2 * s), 3.8 * s, st);
-          final body = Path()
-            ..moveTo(4.8 * s, 20.0 * s)
-            ..cubicTo(5.2 * s, 16.0 * s, 8.2 * s, 14.4 * s, 12.0 * s, 14.4 * s)
-            ..cubicTo(15.8 * s, 14.4 * s, 18.8 * s, 16.0 * s, 19.2 * s, 20.0 * s);
-          canvas.drawPath(body, st);
+          canvas.drawCircle(Offset(12.0 * s, 8.0 * s), 3.9 * s, duo);
+          canvas.drawCircle(Offset(12.0 * s, 8.0 * s), 3.9 * s, st..strokeWidth = 1.95 * s);
+          final bodyStroke = Path()
+            ..moveTo(4.6 * s, 20.0 * s)
+            ..cubicTo(5.0 * s, 15.8 * s, 8.1 * s, 14.2 * s, 12.0 * s, 14.2 * s)
+            ..cubicTo(15.9 * s, 14.2 * s, 19.0 * s, 15.8 * s, 19.4 * s, 20.0 * s);
+          canvas.drawPath(bodyStroke, st..strokeWidth = 1.95 * s);
         }
         break;
 
