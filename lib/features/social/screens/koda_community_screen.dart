@@ -179,7 +179,7 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                   children: [
                     Flexible(
                       child: KodaPill(
-                        label: pickedTrack != null ? 'Трек: ${pickedTrack.title}' : 'Прикрепить трек',
+                        label: pickedTrack != null ? 'Трек: ${pickedTrack!.title}' : 'Прикрепить трек',
                         icon: KodaIcon.musicNote,
                         height: 34,
                         active: pickedTrack != null,
