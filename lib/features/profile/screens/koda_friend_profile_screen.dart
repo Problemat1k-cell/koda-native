@@ -10,6 +10,7 @@ import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
 import '../../player/widgets/koda_mini_player.dart';
 import '../../player/widgets/koda_track_sheets.dart';
+import '../../social/widgets/koda_jam_sheet.dart';
 
 class KodaFriendProfileScreen extends StatefulWidget {
   final KodaFriend initialFriend;
@@ -29,6 +30,7 @@ class KodaFriendProfileScreen extends StatefulWidget {
 
 class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
   bool _loading = true;
+  bool _creatingBlend = false;
   KodaFriendProfile? _data;
 
   @override
@@ -199,10 +201,93 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                                 border: Border.all(color: isFr ? p.borderHi : p.accent, width: 0.8),
                               ),
                               child: Text(
-                                isFr ? 'В друзьях ✓' : 'Добавить в друзья',
+                                isFr ? 'В друзьях' : 'Добавить в друзья',
                                 style: KodaType.title(isFr ? p.text : p.onAccent, size: 14, weight: FontWeight.w700),
                               ),
                             ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: KodaTapScale(
+                                  scale: 0.96,
+                                  onTap: (d == null || _creatingBlend)
+                                      ? null
+                                      : () async {
+                                          setState(() => _creatingBlend = true);
+                                          final pl = await widget.store.createBlendWithFriend(d);
+                                          if (!context.mounted) return;
+                                          setState(() => _creatingBlend = false);
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => KodaPlaylistScreen(
+                                                title: pl.title,
+                                                subtitle: 'Общий плейлист на двоих',
+                                                cover: pl.cover,
+                                                initialTracks: pl.tracks,
+                                                store: widget.store,
+                                                onOpenArtist: widget.onOpenArtist,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                  child: Container(
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      color: p.surface2,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: p.borderHi, width: 0.8),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        if (_creatingBlend)
+                                          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: p.lime))
+                                        else
+                                          KodaVectorIcon(KodaIcon.sparkles, size: 15, color: p.lime),
+                                        const SizedBox(width: 7),
+                                        Text('Blend на двоих', style: KodaType.caption(p.text, size: 13, weight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: KodaTapScale(
+                                  scale: 0.96,
+                                  onTap: () {
+                                    showModalBottomSheet<void>(
+                                      context: context,
+                                      isScrollControlled: true,
+                                      backgroundColor: Colors.transparent,
+                                      builder: (_) => KodaJamSheet(
+                                        store: widget.store,
+                                        initialFriendName: friend.displayName,
+                                        initialFriendTgId: friend.tgId,
+                                      ),
+                                    );
+                                  },
+                                  child: Container(
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      color: p.lime.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: p.lime.withValues(alpha: 0.42), width: 0.8),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        KodaVectorIcon(KodaIcon.rooms, size: 15, color: p.lime),
+                                        const SizedBox(width: 7),
+                                        Text('Эфир Jam', style: KodaType.caption(p.lime, size: 13, weight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
 
                           if (np != null && np.isFresh) ...[

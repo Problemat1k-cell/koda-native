@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_icons.dart';
@@ -41,6 +42,118 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
   }
 
+  void _openLinkTelegramSheet(BuildContext context, KodaPalette p) {
+    final codeCtrl = TextEditingController();
+    bool busy = false;
+    String? err;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final bottomInset = MediaQuery.of(sheetCtx).viewInsets.bottom;
+          return Container(
+            padding: EdgeInsets.fromLTRB(20, 18, 20, 24 + bottomInset),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+              border: Border(top: BorderSide(color: p.borderHi, width: 0.8)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Привязать Telegram к KODA ID', style: KodaType.title(p.text, size: 17, weight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Text(
+                  'Откройте @koda_music_app_bot, отправьте /login и введите 6 цифр — ваши лайки, плейлисты и статистика объединятся в один аккаунт.',
+                  style: KodaType.body(p.text2, size: 13),
+                ),
+                const SizedBox(height: 12),
+                KodaTapScale(
+                  scale: 0.97,
+                  onTap: () => launchUrl(Uri.parse('https://t.me/koda_music_app_bot'), mode: LaunchMode.externalApplication),
+                  child: Container(
+                    width: double.infinity,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: p.surface2,
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        KodaVectorIcon(KodaIcon.externalLink, size: 15, color: p.lime),
+                        const SizedBox(width: 8),
+                        Text('Открыть @koda_music_app_bot', style: KodaType.caption(p.text, size: 13.5, weight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: codeCtrl,
+                  keyboardType: TextInputType.number,
+                  keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
+                  maxLength: 6,
+                  textAlign: TextAlign.center,
+                  style: KodaType.monoStyle(p.text, size: 22, weight: FontWeight.w700, spacing: 6),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: '000000',
+                    hintStyle: KodaType.monoStyle(p.text3, size: 22, spacing: 6),
+                    filled: true,
+                    fillColor: p.surface2,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                  ),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 6),
+                  Text(err!, style: KodaType.caption(p.danger, size: 12.5)),
+                ],
+                const SizedBox(height: 12),
+                KodaTapScale(
+                  scale: 0.97,
+                  onTap: busy
+                      ? null
+                      : () async {
+                          setSheetState(() {
+                            busy = true;
+                            err = null;
+                          });
+                          final msg = await widget.store.linkTelegramWithCode(codeCtrl.text);
+                          if (!sheetCtx.mounted) return;
+                          if (msg == null) {
+                            Navigator.of(sheetCtx).pop();
+                          } else {
+                            setSheetState(() {
+                              busy = false;
+                              err = msg;
+                            });
+                          }
+                        },
+                  child: Container(
+                    width: double.infinity,
+                    height: 46,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(14)),
+                    child: busy
+                        ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.onAccent))
+                        : Text('Объединить аккаунты', style: KodaType.title(p.onAccent, size: 14.5, weight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 350), codeCtrl.dispose);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
@@ -58,13 +171,76 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
             s.customScrubberBg.isNotEmpty;
 
         return [
-          // Compact Account Sync Banner (when signed in)
-          if (store.isLoggedIn && prof != null) ...[
+          // In-App Update Card (shown automatically when a newer GitHub Release exists)
+          if (store.availableUpdate != null) ...[
             KodaCard(
               radius: 20,
               padding: const EdgeInsets.all(14),
               child: Row(
                 children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: p.lime.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(child: KodaVectorIcon(KodaIcon.download, size: 19, color: p.lime)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Доступна KODA ${store.availableUpdate!.version}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KodaType.title(p.text, size: 14.5, weight: FontWeight.w700),
+                        ),
+                        Text(
+                          'Новая сборка готова к скачиванию',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KodaType.caption(p.text3, size: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  KodaTapScale(
+                    scale: 0.92,
+                    onTap: store.openUpdateDownload,
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: p.lime,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'Скачать',
+                        style: KodaType.caption(p.onLime, size: 12, weight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+
+          // Compact Account Sync Banner + Unified KODA ID Linking (when signed in)
+          if (store.isLoggedIn && prof != null) ...[
+            KodaCard(
+              radius: 20,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
                   ClipOval(
                     child: Container(
                       width: 44,
@@ -120,6 +296,41 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                       ),
                       child: Text('Выйти', style: KodaType.caption(p.danger, size: 12, weight: FontWeight.w700)),
                     ),
+                  ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Divider(height: 1, color: p.border),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (store.linkedTelegram)
+                        KodaPill(label: 'Telegram привязан', height: 30, active: true, limeActive: true)
+                      else
+                        KodaPill(
+                          label: 'Привязать Telegram',
+                          icon: KodaIcon.bolt,
+                          height: 30,
+                          onTap: () => _openLinkTelegramSheet(ctx, p),
+                        ),
+                      if (store.linkedGoogle)
+                        KodaPill(
+                          label: store.linkedGoogleEmail.isNotEmpty ? 'Google · ${store.linkedGoogleEmail}' : 'Google привязан',
+                          height: 30,
+                          active: true,
+                          limeActive: true,
+                        )
+                      else
+                        KodaPill(
+                          label: 'Привязать Google',
+                          icon: KodaIcon.globe,
+                          height: 30,
+                          onTap: store.startLinkGoogle,
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -194,6 +405,22 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                   valueText: s.proxyMode == 'off' ? null : (s.proxyMode == 'builtin' ? 'Вкл' : 'Свой'),
                   onTap: () => _push(KodaSettingsProxyScreen(store: store)),
                 ),
+                Divider(height: 1, indent: 50, color: p.border),
+                KodaSettingsMenuTile(
+                  icon: KodaIcon.refresh,
+                  title: 'Обновления',
+                  valueText: store.checkingUpdate
+                      ? 'Проверка...'
+                      : (store.availableUpdate != null ? 'v${store.availableUpdate!.version}' : 'Проверить'),
+                  onTap: () {
+                    store.hapticLight();
+                    if (store.availableUpdate != null) {
+                      store.openUpdateDownload();
+                    } else {
+                      store.checkForUpdates(manual: true);
+                    }
+                  },
+                ),
               ],
             ),
           ),
@@ -262,7 +489,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Text(
-                  'KODA 5.9.2',
+                  'KODA 6.0.0',
                   style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8),
                 ),
               ),

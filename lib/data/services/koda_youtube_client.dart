@@ -16,6 +16,7 @@ class KodaYouTubeClient {
   static const Map<String, String> _headers = {
     'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15',
     'Accept': 'application/json',
+    KodaGateway.clientHeaderName: KodaGateway.clientHeaderValue,
   };
 
   final http.Client _http;

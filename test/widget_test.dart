@@ -322,5 +322,69 @@ void main() {
     expect(KodaGateway.safeExternalUri('file:///etc/passwd'), isNull);
     expect(KodaGateway.safeExternalUri('tel:+79991234567'), isNull);
     expect(KodaGateway.safeExternalUri('data:text/html,hi'), isNull);
+    expect(KodaGateway.clientHeaders[KodaGateway.clientHeaderName], KodaGateway.clientHeaderValue);
+  });
+
+  test('KodaApiClient.compareSemver accurately compares release tags', () {
+    expect(KodaApiClient.compareSemver('5.9.3', '5.9.2'), greaterThan(0));
+    expect(KodaApiClient.compareSemver('v5.10.0', '5.9.3'), greaterThan(0));
+    expect(KodaApiClient.compareSemver('v6.0.0', '5.9.9'), greaterThan(0));
+    expect(KodaApiClient.compareSemver('v5.9.3', '5.9.3+593'), equals(0));
+    expect(KodaApiClient.compareSemver('5.9.2', '5.9.3'), lessThan(0));
+  });
+
+  test('KodaHandoffSnapshot & smartWifiOffline serialize cleanly', () {
+    final s = const KodaSettings(smartWifiOffline: true, crossfadeSec: 6, gaplessPlayback: true);
+    final restoredS = KodaSettings.fromJson(s.toJson());
+    expect(restoredS.smartWifiOffline, isTrue);
+    expect(restoredS.crossfadeSec, 6);
+    expect(restoredS.gaplessPlayback, isTrue);
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final snap = KodaHandoffSnapshot.fromJson({
+      'device_id': 'windows_12345',
+      'device_name': 'Windows',
+      'context_label': 'Моя волна',
+      'position_sec': 74,
+      'queue_index': 1,
+      'updated_at': nowMs,
+      'track': {'id': 't2', 'title': 'Song 2', 'artist': 'Artist B'},
+      'queue': [
+        {'id': 't1', 'title': 'Song 1', 'artist': 'Artist A'},
+        {'id': 't2', 'title': 'Song 2', 'artist': 'Artist B'},
+      ],
+    });
+    expect(snap, isNotNull);
+    expect(snap!.isFresh, isTrue);
+    expect(snap.deviceName, 'Windows');
+    expect(snap.positionSec, 74);
+    expect(snap.queue.length, 2);
+    expect(snap.queueIndex, 1);
+  });
+
+  test('KodaJamRoom parses room state, members and active track cleanly', () {
+    final room = KodaJamRoom.fromJson({
+      'code': 'A7K9P2',
+      'host_tg_id': 123456,
+      'host_name': 'Egor',
+      'title': 'Jam с другом',
+      'position_sec': 42,
+      'is_playing': true,
+      'rev': 5,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+      'track': {'id': 't1', 'title': 'Track One', 'artist': 'Artist'},
+      'queue': [
+        {'id': 't1', 'title': 'Track One', 'artist': 'Artist'},
+      ],
+      'members': [
+        {'tg_id': 123456, 'name': 'Egor'},
+        {'tg_id': 654321, 'name': 'Friend'},
+      ],
+    });
+    expect(room.code, 'A7K9P2');
+    expect(room.members.length, 2);
+    expect(room.isPlaying, isTrue);
+    expect(room.positionSec, 42);
+    expect(room.track?.title, 'Track One');
   });
 }

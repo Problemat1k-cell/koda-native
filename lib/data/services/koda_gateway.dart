@@ -5,6 +5,11 @@
 class KodaGateway {
   static const String defaultGateway = 'https://104-143-215-130.sslip.io';
   static const String directVercelBase = 'https://koda-app-otv7.vercel.app';
+  static const String clientHeaderName = 'X-Koda-Client';
+  static const String clientHeaderValue = 'koda-native-v5';
+  static const Map<String, String> clientHeaders = {
+    clientHeaderName: clientHeaderValue,
+  };
 
   static String _proxyMode = 'builtin'; // 'builtin' | 'custom' | 'off'
   static String _customGateway = '';

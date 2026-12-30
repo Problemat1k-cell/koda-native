@@ -90,6 +90,25 @@ function sanitizeClientTastePatch(rawPatch) {
     const s = JSON.stringify(rawPatch.wave_prefs);
     if (s.length <= 16000) out.wave_prefs = rawPatch.wave_prefs;
   }
+  if (rawPatch.handoff && typeof rawPatch.handoff === 'object' && !Array.isArray(rawPatch.handoff)) {
+    const h = rawPatch.handoff;
+    const hStr = JSON.stringify(h);
+    if (hStr.length <= 45000 && typeof h.device_id === 'string' && h.device_id.length >= 4 && h.track && typeof h.track === 'object') {
+      const compactTr = compactTrackForMirror(h.track);
+      if (compactTr) {
+        out.handoff = {
+          device_id: String(h.device_id).slice(0, 64),
+          device_name: String(h.device_name || 'Другое устройство').slice(0, 48),
+          context_label: String(h.context_label || 'Моя волна').slice(0, 80),
+          position_sec: Math.max(0, Math.min(86400, Math.round(Number(h.position_sec || 0)))),
+          queue_index: Math.max(0, Math.min(14, Math.round(Number(h.queue_index || 0)))),
+          updated_at: Number(h.updated_at || Date.now()),
+          track: compactTr,
+          queue: Array.isArray(h.queue) ? h.queue.map(compactTrackForMirror).filter(Boolean).slice(0, 15) : [compactTr]
+        };
+      }
+    }
+  }
   return out;
 }
 
@@ -158,6 +177,172 @@ function verifyTelegramInitData(initData, botTokenRaw) {
 function getSessionSecret() {
   const raw = String(process.env.TELEGRAM_BOT_TOKEN || process.env.WORKER_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   return crypto.createHash('sha256').update('koda_app_session_v1:' + raw).digest();
+}
+
+function getLinkTokenSecret() {
+  return crypto.createHash('sha256').update(getSessionSecret()).update(':koda_account_link_v1').digest();
+}
+
+function signAccountLinkToken(tgId) {
+  const nonce = crypto.randomBytes(12).toString('base64url');
+  const exp = Date.now() + 10 * 60 * 1000;
+  const body = `${Number(tgId)}.${exp}.${nonce}`;
+  const sig = crypto.createHmac('sha256', getLinkTokenSecret()).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+async function mergeSecondaryAccountIntoPrimary(supabase, secondaryId, primaryId, primaryFallbackUser = null) {
+  if (!Number.isFinite(secondaryId) || !Number.isFinite(primaryId) || secondaryId <= 0 || primaryId <= 0 || secondaryId === primaryId) {
+    return;
+  }
+  try {
+    const [secUserRes, priUserRes, secLikes, secPls] = await Promise.all([
+      supabase.from('koda_users').select('*').eq('tg_id', secondaryId).maybeSingle(),
+      supabase.from('koda_users').select('*').eq('tg_id', primaryId).maybeSingle(),
+      fetchAllLikesForUser(supabase, secondaryId, 1000),
+      supabase.from('koda_playlists').select('*').eq('tg_id', secondaryId).limit(40)
+    ]);
+
+    const secTracks = (secLikes || []).map(r => r.track_data).filter(Boolean);
+    if (secTracks.length) {
+      await bulkUpsertLikes(supabase, primaryId, secTracks);
+    }
+
+    for (const pl of (secPls.data || [])) {
+      if (!pl || !pl.id) continue;
+      const copyId = `${pl.id}_m${String(primaryId).slice(-4)}`.slice(0, 118);
+      await safeUpsertPlaylist(supabase, primaryId, { ...pl, id: copyId });
+    }
+
+    const secTp = secUserRes.data?.taste_profile || {};
+    const priTp = priUserRes.data?.taste_profile || {};
+    const mergedFavs = [];
+    const seenFav = new Set();
+    for (const a of [...(Array.isArray(priTp.favorite_artists) ? priTp.favorite_artists : []), ...(Array.isArray(secTp.favorite_artists) ? secTp.favorite_artists : [])]) {
+      const n = (typeof a === 'string' ? a : a?.name || '').trim().toLowerCase();
+      if (n && !seenFav.has(n)) { seenFav.add(n); mergedFavs.push(a); }
+    }
+    const mergedFriends = [...new Set([
+      ...(Array.isArray(priTp.friend_ids) ? priTp.friend_ids.map(Number) : []),
+      ...(Array.isArray(secTp.friend_ids) ? secTp.friend_ids.map(Number) : [])
+    ].filter(id => id > 0 && id !== primaryId && id !== secondaryId))].slice(0, 100);
+
+    const priCloud = priTp.koda_cloud_state && typeof priTp.koda_cloud_state === 'object' ? priTp.koda_cloud_state : null;
+    const secCloud = secTp.koda_cloud_state && typeof secTp.koda_cloud_state === 'object' ? secTp.koda_cloud_state : null;
+    let mergedCloud = priCloud || secCloud || undefined;
+    if (priCloud && secCloud) {
+      const hist = [...(Array.isArray(priCloud.history) ? priCloud.history : []), ...(Array.isArray(secCloud.history) ? secCloud.history : [])];
+      hist.sort((a, b) => Number(b?.playedAtMs || 0) - Number(a?.playedAtMs || 0));
+      mergedCloud = { ...secCloud, ...priCloud, history: hist.slice(0, 220), updated_at: Date.now() };
+    }
+
+    const nextPriTp = {
+      ...priTp,
+      favorite_artists: mergedFavs.slice(0, 80),
+      friend_ids: mergedFriends,
+      ...(mergedCloud ? { koda_cloud_state: mergedCloud } : {}),
+      linked_google: priTp.linked_google || (secondaryId >= 900000000000 ? { id: secondaryId, linked_at: Date.now() } : undefined)
+    };
+    const priDisplay = priUserRes.data?.display_name ||
+      [primaryFallbackUser?.first_name, primaryFallbackUser?.last_name].filter(Boolean).join(' ').trim() ||
+      secUserRes.data?.display_name ||
+      'KODA Listener';
+    const priUname = priUserRes.data?.username ||
+      (primaryFallbackUser?.username ? `@${String(primaryFallbackUser.username).replace(/^@+/, '')}` : (secUserRes.data?.username || ''));
+    const priAvatar = priUserRes.data?.avatar_url || primaryFallbackUser?.photo_url || secUserRes.data?.avatar_url || '';
+
+    await supabase.from('koda_users').upsert({
+      tg_id: primaryId,
+      display_name: priDisplay,
+      username: priUname,
+      avatar_url: priAvatar,
+      taste_profile: nextPriTp,
+      updated_at: new Date().toISOString()
+    }, { onConflict: 'tg_id' });
+  } catch (e) {
+    console.error('[koda_library] merge accounts warning:', e?.message || e);
+  }
+}
+
+function normalizeJamRoom(room) {
+  if (!room || typeof room !== 'object') return null;
+  const members = Array.isArray(room.members) ? room.members : [];
+  return {
+    code: String(room.code || ''),
+    host_tg_id: Number(room.host_tg_id || 0),
+    host_name: String(room.host_name || 'Слушатель KODA'),
+    title: String(room.title || 'Совместный эфир'),
+    track: room.track || null,
+    queue: Array.isArray(room.queue) ? room.queue.slice(0, 20) : [],
+    queue_index: Number(room.queue_index || 0),
+    position_sec: Number(room.position_sec || 0),
+    is_playing: Boolean(room.is_playing),
+    rev: Number(room.rev || 1),
+    updated_at: Number(room.updated_at || Date.now()),
+    members: members.slice(0, 12).map(m => ({
+      tg_id: Number(m.tg_id || 0),
+      name: String(m.name || 'Слушатель').slice(0, 48),
+      avatar_url: String(m.avatar_url || '').slice(0, 400),
+      last_seen: Number(m.last_seen || 0)
+    }))
+  };
+}
+
+function pruneJamRooms(rawRooms, now) {
+  const out = {};
+  if (!rawRooms || typeof rawRooms !== 'object') return out;
+  for (const [code, room] of Object.entries(rawRooms)) {
+    if (!room || typeof room !== 'object') continue;
+    if ((now - Number(room.updated_at || 0)) > 6 * 60 * 60 * 1000) continue;
+    out[code] = room;
+  }
+  const keys = Object.keys(out);
+  if (keys.length > 60) {
+    keys.sort((a, b) => Number(out[b].updated_at || 0) - Number(out[a].updated_at || 0));
+    for (const oldK of keys.slice(60)) delete out[oldK];
+  }
+  return out;
+}
+
+async function translateLyricsLinesToRu(lines) {
+  const clean = (Array.isArray(lines) ? lines : [])
+    .map(s => String(s || '').trim().slice(0, 220))
+    .slice(0, 140);
+  if (!clean.length) return [];
+
+  const out = new Array(clean.length).fill('');
+  // Translate in chunks of ~18 lines so URL length stays well under limits
+  for (let i = 0; i < clean.length; i += 18) {
+    const chunk = clean.slice(i, i + 18);
+    const nonEmptyIndices = [];
+    const nonEmptyTexts = [];
+    for (let j = 0; j < chunk.length; j++) {
+      if (chunk[j].length > 0 && !/^[\s♪•·—-]+$/.test(chunk[j])) {
+        nonEmptyIndices.push(i + j);
+        nonEmptyTexts.push(chunk[j]);
+      }
+    }
+    if (!nonEmptyTexts.length) continue;
+    try {
+      const joined = nonEmptyTexts.join('\n');
+      const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=' + encodeURIComponent(joined);
+      const resp = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KODA-Music/6.0)' }
+      });
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      if (Array.isArray(data) && Array.isArray(data[0])) {
+        const fullTranslated = data[0].map(seg => (Array.isArray(seg) ? String(seg[0] || '') : '')).join('');
+        const splitLines = fullTranslated.split(/\r?\n/);
+        for (let k = 0; k < nonEmptyIndices.length; k++) {
+          if (splitLines[k] !== undefined) {
+            out[nonEmptyIndices[k]] = String(splitLines[k]).trim();
+          }
+        }
+      }
+    } catch {}
+  }
+  return out;
 }
 
 function getBotInternalSecret() {
@@ -978,6 +1163,68 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true });
       }
 
+      if (preBody.action === 'translate_lyrics') {
+        const hasClientHdr = String(req.headers['x-koda-client'] || '').trim() === 'koda-native-v5';
+        if (!tgId && !hasClientHdr) {
+          return res.status(403).json({ ok: false, error: 'Forbidden' });
+        }
+        const rawLines = Array.isArray(preBody.payload?.lines) ? preBody.payload.lines : [];
+        if (!rawLines.length || rawLines.length > 160) {
+          return res.status(400).json({ ok: false, error: 'Некорректный список строк для перевода' });
+        }
+        const translations = await translateLyricsLinesToRu(rawLines);
+        return res.status(200).json({ ok: true, translations });
+      }
+
+      if (preBody.action === 'recognize_audio') {
+        const hasClientHdr = String(req.headers['x-koda-client'] || '').trim() === 'koda-native-v5';
+        if (!tgId && !hasClientHdr) {
+          return res.status(403).json({ ok: false, error: 'Forbidden' });
+        }
+        const b64 = String(preBody.payload?.audio_base64 || '').trim();
+        if (b64.length < 1000 || b64.length > 1600000) {
+          return res.status(400).json({ ok: false, error: 'Слишком короткий или повреждённый фрагмент записи' });
+        }
+        const auddToken = String(process.env.AUDD_API_TOKEN || 'test').trim();
+        try {
+          const form = new URLSearchParams();
+          form.set('api_token', auddToken);
+          form.set('audio', b64);
+          form.set('return', 'apple_music,deezer');
+          const r = await fetch('https://api.audd.io/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: form.toString()
+          });
+          const data = await r.json();
+          if (data && data.status === 'error') {
+            const msg = String(data.error?.error_message || 'Сервис распознавания временно недоступен');
+            return res.status(200).json({ ok: false, found: false, error: msg });
+          }
+          const match = data && data.result && data.result.title ? data.result : null;
+          if (!match) {
+            return res.status(200).json({ ok: true, found: false });
+          }
+          const cover =
+            match.apple_music?.artwork?.url?.replace('{w}', '600').replace('{h}', '600') ||
+            match.deezer?.album?.cover_big ||
+            match.deezer?.album?.cover_medium ||
+            '';
+          return res.status(200).json({
+            ok: true,
+            found: true,
+            track: {
+              title: String(match.title || '').slice(0, 140),
+              artist: String(match.artist || '').slice(0, 140),
+              album: String(match.album || '').slice(0, 120),
+              cover: sanitizeSafeUrl(cover)
+            }
+          });
+        } catch {
+          return res.status(200).json({ ok: false, found: false, error: 'Не удалось связаться с сервисом распознавания' });
+        }
+      }
+
       if (preBody.action === 'exchange_login_code') {
         const code = String(preBody.payload?.code || '').replace(/\D+/g, '').trim();
         if (code.length !== 6) {
@@ -1139,8 +1386,18 @@ export default async function handler(req, res) {
         fetchFriendsByIds(supabase, friendIds)
       ]);
 
+      const linkedGoogleInfo = tasteProfile.linked_google && typeof tasteProfile.linked_google === 'object'
+        ? tasteProfile.linked_google
+        : null;
+      const isGooglePrimary = tgId >= 900000000000;
+
       return res.status(200).json({
         is_admin: isAdmin,
+        linked_accounts: {
+          telegram: !isGooglePrimary,
+          google: isGooglePrimary || Boolean(linkedGoogleInfo),
+          google_email: String(linkedGoogleInfo?.email || '')
+        },
         system: {
           maintenance: Boolean(sys.settings.maintenance),
           title: sys.settings.maintenance_title,
@@ -1191,6 +1448,194 @@ export default async function handler(req, res) {
         avatar_url: tgUser.photo_url || '',
         updated_at: new Date().toISOString()
       }, { onConflict: 'tg_id', ignoreDuplicates: true });
+
+      if (action === 'jam_create') {
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+        const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let code = '';
+        for (let t = 0; t < 16; t++) {
+          let cand = '';
+          const bytes = crypto.randomBytes(6);
+          for (let i = 0; i < 6; i++) cand += alphabet[bytes[i] % alphabet.length];
+          if (!rooms[cand]) { code = cand; break; }
+        }
+        const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
+        const hostName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель KODA';
+        const hostAvatar = uRow?.avatar_url || tgUser.photo_url || '';
+        const tr = payload?.track ? compactTrackForMirror(payload.track) : null;
+        const queue = Array.isArray(payload?.queue) ? payload.queue.map(compactTrackForMirror).filter(Boolean).slice(0, 20) : (tr ? [tr] : []);
+        const room = {
+          code,
+          host_tg_id: tgId,
+          host_name: String(hostName).slice(0, 48),
+          title: String(payload?.title || `Эфир · ${hostName}`).slice(0, 64),
+          track: tr,
+          queue,
+          queue_index: Math.max(0, Math.min(Math.max(0, queue.length - 1), Number(payload?.queue_index || 0))),
+          position_sec: Math.max(0, Math.min(86400, Math.round(Number(payload?.position_sec || 0)))),
+          is_playing: Boolean(payload?.is_playing),
+          rev: 1,
+          updated_at: now,
+          members: [{ tg_id: tgId, name: String(hostName).slice(0, 48), avatar_url: hostAvatar, last_seen: now }]
+        };
+        rooms[code] = room;
+        await saveSystemRow(supabase, null, { jam_rooms: rooms });
+        return res.status(200).json({ ok: true, room: normalizeJamRoom(room) });
+      }
+
+      if (action === 'jam_join') {
+        const rawCode = String(payload?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        const friendHostId = Number(payload?.host_tg_id || 0);
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+        let room = rawCode ? rooms[rawCode] : null;
+        if (!room && friendHostId > 0) {
+          room = Object.values(rooms).find(r => Number(r.host_tg_id) === friendHostId) || null;
+        }
+        if (!room) {
+          return res.status(404).json({ ok: false, error: 'Комната Jam не найдена или уже закрыта' });
+        }
+        const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
+        const myName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель';
+        const myAvatar = uRow?.avatar_url || tgUser.photo_url || '';
+        const prevMembers = (Array.isArray(room.members) ? room.members : []).filter(m => Number(m.tg_id) !== tgId && (now - Number(m.last_seen || 0)) < 30 * 60 * 1000);
+        room.members = [...prevMembers, { tg_id: tgId, name: String(myName).slice(0, 48), avatar_url: myAvatar, last_seen: now }].slice(0, 12);
+        room.updated_at = now;
+        rooms[room.code] = room;
+        await saveSystemRow(supabase, null, { jam_rooms: rooms });
+        return res.status(200).json({ ok: true, room: normalizeJamRoom(room) });
+      }
+
+      if (action === 'jam_sync') {
+        const code = String(payload?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+        const room = rooms[code];
+        if (!room) return res.status(404).json({ ok: false, error: 'Комната Jam закрыта' });
+        const isMember = Number(room.host_tg_id) === tgId || (Array.isArray(room.members) && room.members.some(m => Number(m.tg_id) === tgId));
+        if (!isMember) return res.status(403).json({ ok: false, error: 'Вы не участник этого Jam' });
+
+        if (payload?.track) room.track = compactTrackForMirror(payload.track);
+        if (Array.isArray(payload?.queue)) {
+          room.queue = payload.queue.map(compactTrackForMirror).filter(Boolean).slice(0, 20);
+        }
+        if (payload?.queue_index !== undefined) {
+          room.queue_index = Math.max(0, Math.min(Math.max(0, (room.queue?.length || 1) - 1), Number(payload.queue_index || 0)));
+        }
+        if (payload?.position_sec !== undefined) {
+          room.position_sec = Math.max(0, Math.min(86400, Math.round(Number(payload.position_sec || 0))));
+        }
+        if (payload?.is_playing !== undefined) {
+          room.is_playing = Boolean(payload.is_playing);
+        }
+        room.rev = Number(room.rev || 1) + 1;
+        room.updated_at = now;
+        if (Array.isArray(room.members)) {
+          room.members = room.members.map(m => Number(m.tg_id) === tgId ? { ...m, last_seen: now } : m);
+        }
+        rooms[code] = room;
+        await saveSystemRow(supabase, null, { jam_rooms: rooms });
+        return res.status(200).json({ ok: true, room: normalizeJamRoom(room) });
+      }
+
+      if (action === 'jam_state') {
+        const code = String(payload?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+        const room = rooms[code];
+        if (!room) return res.status(404).json({ ok: false, error: 'Комната Jam завершена' });
+        const isMember = Number(room.host_tg_id) === tgId || (Array.isArray(room.members) && room.members.some(m => Number(m.tg_id) === tgId));
+        if (!isMember) return res.status(403).json({ ok: false, error: 'Вы не участник этого Jam' });
+        return res.status(200).json({ ok: true, room: normalizeJamRoom(room) });
+      }
+
+      if (action === 'jam_leave') {
+        const code = String(payload?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rooms = pruneJamRooms(sys.tp?.jam_rooms, now);
+        const room = rooms[code];
+        if (room) {
+          if (Number(room.host_tg_id) === tgId) {
+            delete rooms[code];
+          } else if (Array.isArray(room.members)) {
+            room.members = room.members.filter(m => Number(m.tg_id) !== tgId);
+            rooms[code] = room;
+          }
+          await saveSystemRow(supabase, null, { jam_rooms: rooms });
+        }
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === 'create_link_token') {
+        const linkToken = signAccountLinkToken(tgId);
+        return res.status(200).json({ ok: true, link_token: linkToken, expires_in: 600 });
+      }
+
+      if (action === 'link_telegram_code') {
+        if (tgId < 900000000000) {
+          return res.status(400).json({ ok: false, error: 'Telegram уже является основным способом входа для этого KODA ID' });
+        }
+        const code = String(payload?.code || '').replace(/\D+/g, '').trim();
+        if (code.length !== 6) {
+          return res.status(400).json({ ok: false, error: 'Введите 6-значный код из бота @koda_music_app_bot' });
+        }
+        const sys = await getSystemRow(supabase);
+        const now = Date.now();
+        const rl = (sys.tp && typeof sys.tp.login_code_rl === 'object' && sys.tp.login_code_rl) ? sys.tp.login_code_rl : { fails: 0, reset_at: 0 };
+        const rlActive = Number(rl.reset_at || 0) > now;
+        if (rlActive && Number(rl.fails || 0) >= 10) {
+          return res.status(429).json({ ok: false, error: 'Слишком много неверных попыток. Повторите через 5 минут.' });
+        }
+        const prevCodes = (sys.tp && typeof sys.tp.login_codes === 'object' && sys.tp.login_codes) ? { ...sys.tp.login_codes } : {};
+        const entry = prevCodes[code];
+        if (!entry || !entry.user || !entry.user.id || Number(entry.exp || 0) < now) {
+          const nextRl = rlActive
+            ? { fails: Number(rl.fails || 0) + 1, reset_at: Number(rl.reset_at) }
+            : { fails: 1, reset_at: now + 5 * 60 * 1000 };
+          await saveSystemRow(supabase, null, { login_code_rl: nextRl });
+          return res.status(400).json({ ok: false, error: 'Код неверный или устарел. Получите новый командой /login в боте.' });
+        }
+        delete prevCodes[code];
+        const cleanCodes = {};
+        for (const [k, v] of Object.entries(prevCodes)) {
+          if (v && Number(v.exp || 0) > now) cleanCodes[k] = v;
+        }
+
+        const realTgId = Number(entry.user.id);
+        const prevLinks = (sys.tp && typeof sys.tp.linked_accounts === 'object' && sys.tp.linked_accounts)
+          ? { ...sys.tp.linked_accounts }
+          : {};
+        prevLinks[String(tgId)] = realTgId;
+        await saveSystemRow(supabase, null, {
+          login_codes: cleanCodes,
+          login_code_rl: { fails: 0, reset_at: 0 },
+          linked_accounts: prevLinks
+        });
+
+        await mergeSecondaryAccountIntoPrimary(supabase, tgId, realTgId, entry.user);
+
+        const { data: priRow } = await supabase
+          .from('koda_users')
+          .select('display_name, username, avatar_url')
+          .eq('tg_id', realTgId)
+          .maybeSingle();
+        const u = entry.user;
+        const mergedUser = {
+          id: realTgId,
+          first_name: priRow?.display_name || u.first_name || 'KODA Listener',
+          last_name: priRow?.display_name ? '' : (u.last_name || ''),
+          username: String(priRow?.username || u.username || '').replace(/^@+/, ''),
+          photo_url: priRow?.avatar_url || u.photo_url || ''
+        };
+        const sessionToken = signAppSessionToken(mergedUser);
+        return res.status(200).json({ ok: true, session_token: sessionToken, user: mergedUser });
+      }
 
       if (action === 'save_profile') {
         const { display_name, username, bio, avatar_url, banner_theme, banner_url } = payload || {};

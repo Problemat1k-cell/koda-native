@@ -15,6 +15,7 @@ import 'koda_wave_ribbon.dart';
 const Map<String, String> kKodaImageHeaders = {
   'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
   'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+  KodaGateway.clientHeaderName: KodaGateway.clientHeaderValue,
 };
 
 String kodaResolveImageUrl(String url) => KodaGateway.rewriteCoverUrl(url);

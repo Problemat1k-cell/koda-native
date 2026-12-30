@@ -31,28 +31,51 @@ function getOAuthStateSecret() {
   return crypto.createHash('sha256').update(getSessionSecret()).update(':google_oauth_state_v1').digest();
 }
 
-function issueSignedState() {
+function getLinkTokenSecret() {
+  return crypto.createHash('sha256').update(getSessionSecret()).update(':koda_account_link_v1').digest();
+}
+
+function verifyAccountLinkToken(rawToken) {
+  try {
+    const parts = String(rawToken || '').trim().split('.');
+    if (parts.length !== 4) return 0;
+    const [idStr, expStr, nonce, sig] = parts;
+    const targetId = Number(idStr);
+    const exp = Number(expStr);
+    if (!Number.isFinite(targetId) || targetId <= 0 || !Number.isFinite(exp) || Date.now() > exp || !nonce) return 0;
+    const expected = crypto.createHmac('sha256', getLinkTokenSecret()).update(`${idStr}.${expStr}.${nonce}`).digest('base64url');
+    if (!timingSafeEqualStr(expected, sig)) return 0;
+    return targetId;
+  } catch {
+    return 0;
+  }
+}
+
+function issueSignedState(linkTargetId = 0) {
   const nonce = crypto.randomBytes(16).toString('base64url');
   const exp = Date.now() + 10 * 60 * 1000;
-  const body = `${nonce}.${exp}`;
+  const linkVal = Number.isFinite(linkTargetId) && linkTargetId > 0 ? Math.trunc(linkTargetId) : 0;
+  const body = `${nonce}.${exp}.${linkVal}`;
   const sig = crypto.createHmac('sha256', getOAuthStateSecret()).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
-function verifySignedState(rawState) {
+function parseVerifiedState(rawState) {
   try {
     const parts = String(rawState || '').trim().split('.');
-    if (parts.length !== 3) return false;
-    const [nonce, expStr, sig] = parts;
-    if (!nonce || nonce.length < 16) return false;
+    if (parts.length !== 4) return null;
+    const [nonce, expStr, linkStr, sig] = parts;
+    if (!nonce || nonce.length < 16) return null;
     const exp = Number(expStr);
-    if (!Number.isFinite(exp) || Date.now() > exp) return false;
-    const expected = crypto.createHmac('sha256', getOAuthStateSecret()).update(`${nonce}.${expStr}`).digest('base64url');
+    const linkTargetId = Number(linkStr);
+    if (!Number.isFinite(exp) || Date.now() > exp || !Number.isFinite(linkTargetId) || linkTargetId < 0) return null;
+    const expected = crypto.createHmac('sha256', getOAuthStateSecret()).update(`${nonce}.${expStr}.${linkStr}`).digest('base64url');
     const a = Buffer.from(expected, 'utf8');
     const b = Buffer.from(sig, 'utf8');
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return { linkTargetId };
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -62,7 +85,13 @@ function parseCookie(cookieHeader, name) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
-    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return '';
+      }
+    }
   }
   return '';
 }
@@ -172,18 +201,21 @@ export default async function handler(req, res) {
   let code = req.query?.code;
   let error = req.query?.error;
   let state = req.query?.state;
-  if ((!code || !state) && !error && req.url) {
+  let linkToken = req.query?.link_token;
+  if ((!code || !state || !linkToken) && !error && req.url) {
     try {
       const parsed = new URL(req.url, `https://${req.headers.host || 'localhost'}`);
       code = code || parsed.searchParams.get('code') || undefined;
       error = error || parsed.searchParams.get('error') || undefined;
       state = state || parsed.searchParams.get('state') || undefined;
+      linkToken = linkToken || parsed.searchParams.get('link_token') || undefined;
     } catch {}
   }
 
   // Шаг 1: выдать HMAC-подписанный state + HttpOnly cookie (защита от OAuth CSRF) и редирект в Google
   if (!code && !error) {
-    const signedState = issueSignedState();
+    const linkTargetId = linkToken ? verifyAccountLinkToken(linkToken) : 0;
+    const signedState = issueSignedState(linkTargetId);
     res.setHeader(
       'Set-Cookie',
       `koda_g_state=${encodeURIComponent(signedState)}; Max-Age=600; Path=/; HttpOnly; Secure; SameSite=Lax`
@@ -216,7 +248,8 @@ export default async function handler(req, res) {
 
   // Проверка OAuth CSRF state (HMAC-подпись + совпадение с HttpOnly cookie)
   const cookieState = parseCookie(req.headers.cookie, 'koda_g_state');
-  const stateValid = Boolean(cookieState) && verifySignedState(state) && timingSafeEqualStr(cookieState, state);
+  const parsedState = parseVerifiedState(state);
+  const stateValid = Boolean(cookieState) && Boolean(parsedState) && timingSafeEqualStr(cookieState, state);
   if (!stateValid) {
     res.status(400).setHeader('Content-Type', 'text/html; charset=utf-8').send(
       renderResultPage({
@@ -263,29 +296,118 @@ export default async function handler(req, res) {
     const rawUsername = `${emailPrefix || 'user'}_${String(numericId).slice(-4)}`;
     const avatarUrl = String(gUser.picture || '').startsWith('https://') ? String(gUser.picture).slice(0, 400) : '';
 
-    // Шаг 4: создать запись в koda_users (если ещё нет) без перезаписи уже настроенного профиля
+    // Шаг 4: поддержка Единого KODA ID (связка Google <-> Telegram через SYSTEM_ROW_ID.taste_profile.linked_accounts)
     const supabase = getSupabase();
+    const linkTargetId = parsedState?.linkTargetId || 0;
+    let canonicalId = numericId;
     let existingRow = null;
-    if (supabase) {
-      await supabase.from('koda_users').upsert({
-        tg_id: numericId,
-        username: `@${rawUsername}`,
-        display_name: fullName,
-        avatar_url: avatarUrl,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'tg_id', ignoreDuplicates: true });
+    let linkedNow = false;
 
-      const { data } = await supabase
+    if (supabase) {
+      const { data: sysRow } = await supabase
         .from('koda_users')
-        .select('display_name, username, avatar_url')
-        .eq('tg_id', numericId)
+        .select('settings, taste_profile')
+        .eq('tg_id', 0)
         .maybeSingle();
-      existingRow = data || null;
+      const sysTp = (sysRow?.taste_profile && typeof sysRow.taste_profile === 'object') ? { ...sysRow.taste_profile } : {};
+      const linksMap = (sysTp.linked_accounts && typeof sysTp.linked_accounts === 'object') ? { ...sysTp.linked_accounts } : {};
+
+      if (linkTargetId > 0 && linkTargetId !== numericId) {
+        // Привязка этого Google-аккаунта к уже авторизованному KODA ID (например, Telegram)!
+        canonicalId = linkTargetId;
+        linksMap[String(numericId)] = linkTargetId;
+        await supabase.from('koda_users').upsert({
+          tg_id: 0,
+          display_name: '__KODA_SYSTEM__',
+          username: '',
+          ...(sysRow?.settings ? { settings: sysRow.settings } : {}),
+          taste_profile: { ...sysTp, linked_accounts: linksMap },
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'tg_id' });
+
+        const { data: targetRow } = await supabase
+          .from('koda_users')
+          .select('display_name, username, avatar_url, taste_profile')
+          .eq('tg_id', linkTargetId)
+          .maybeSingle();
+        const targetTp = (targetRow?.taste_profile && typeof targetRow.taste_profile === 'object') ? targetRow.taste_profile : {};
+        await supabase.from('koda_users').update({
+          taste_profile: {
+            ...targetTp,
+            linked_google: {
+              id: numericId,
+              email: String(gUser.email || '').slice(0, 120),
+              name: fullName,
+              linked_at: Date.now()
+            }
+          },
+          updated_at: new Date().toISOString()
+        }).eq('tg_id', linkTargetId);
+        // Перенести лайки и плейлисты, если пользователь раньше успел попользоваться отдельным Google-аккаунтом
+        try {
+          const [{ data: gLikes }, { data: gPls }] = await Promise.all([
+            supabase.from('koda_likes').select('track_key, track_data, created_at').eq('tg_id', numericId).limit(500),
+            supabase.from('koda_playlists').select('*').eq('tg_id', numericId).limit(30)
+          ]);
+          if (Array.isArray(gLikes) && gLikes.length) {
+            const migrated = gLikes.map(r => ({
+              tg_id: linkTargetId,
+              track_key: r.track_key,
+              track_data: r.track_data,
+              created_at: r.created_at || new Date().toISOString()
+            }));
+            await supabase.from('koda_likes').upsert(migrated, { onConflict: 'tg_id,track_key' });
+          }
+          if (Array.isArray(gPls) && gPls.length) {
+            for (const pl of gPls) {
+              if (!pl || !pl.id) continue;
+              const copyId = `${pl.id}_m${String(linkTargetId).slice(-4)}`.slice(0, 118);
+              await supabase.from('koda_playlists').upsert({
+                id: copyId,
+                tg_id: linkTargetId,
+                title: pl.title || 'Плейлист',
+                source: pl.source || 'KODA',
+                cover_url: pl.cover_url || '',
+                tracks: Array.isArray(pl.tracks) ? pl.tracks : [],
+                is_public: pl.is_public !== false,
+                updated_at: new Date().toISOString()
+              }, { onConflict: 'id' });
+            }
+          }
+        } catch {}
+
+        existingRow = targetRow || null;
+        linkedNow = true;
+      } else if (linksMap[String(numericId)] && Number(linksMap[String(numericId)]) > 0) {
+        // Этот Google уже привязан к основному KODA ID — входим прямо в объединённый аккаунт!
+        canonicalId = Number(linksMap[String(numericId)]);
+        const { data: targetRow } = await supabase
+          .from('koda_users')
+          .select('display_name, username, avatar_url')
+          .eq('tg_id', canonicalId)
+          .maybeSingle();
+        existingRow = targetRow || null;
+      } else {
+        await supabase.from('koda_users').upsert({
+          tg_id: numericId,
+          username: `@${rawUsername}`,
+          display_name: fullName,
+          avatar_url: avatarUrl,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'tg_id', ignoreDuplicates: true });
+
+        const { data } = await supabase
+          .from('koda_users')
+          .select('display_name, username, avatar_url')
+          .eq('tg_id', numericId)
+          .maybeSingle();
+        existingRow = data || null;
+      }
     }
 
     // Шаг 5: подписать точно такой же сессионный токен, как в api/library.js -> verifyAppSessionToken()
     const mergedUser = {
-      id: numericId,
+      id: canonicalId,
       first_name: existingRow?.display_name || firstName,
       last_name: existingRow?.display_name ? '' : lastName,
       username: String(existingRow?.username || rawUsername).replace(/^@+/, ''),
@@ -293,7 +415,7 @@ export default async function handler(req, res) {
     };
     const sessionToken = signAppSessionToken(mergedUser);
     const shownName = existingRow?.display_name || fullName;
-    const deepLink = `koda://auth?token=${encodeURIComponent(sessionToken)}`;
+    const deepLink = `koda://auth?token=${encodeURIComponent(sessionToken)}${linkedNow ? '&linked=google' : ''}`;
     const scriptNonce = crypto.randomBytes(16).toString('base64');
 
     setSecurityHeaders(res, scriptNonce);

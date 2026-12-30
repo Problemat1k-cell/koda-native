@@ -1,7 +1,7 @@
 name: koda_native
-description: KODA Music v5.9.2 — Native Dynamic Island, Live RU/Global Charts & Scene, Security Hardening
+description: KODA Music v6.0.0 — Quote Cards & Lyrics Translate, KODA Recap, Blend & Jam Rooms, Music Recognition
 publish_to: 'none'
-version: 5.9.2+592
+version: 6.0.0+600
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

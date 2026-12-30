@@ -1446,6 +1446,7 @@ class KodaSettings {
   final bool uiSounds;
   final bool autoDownloadLikes;
   final bool autoDownloadOnPlay;
+  final bool smartWifiOffline;
   final double offlineLimitGb; // 0 = unlimited
   // Granular privacy (all | friends | none)
   final String visibilityOnline;
@@ -1534,6 +1535,7 @@ class KodaSettings {
     this.uiSounds = false,
     this.autoDownloadLikes = false,
     this.autoDownloadOnPlay = true,
+    this.smartWifiOffline = false,
     this.offlineLimitGb = 1.0,
     this.visibilityOnline = 'all',
     this.visibilityActivity = 'all',
@@ -1630,6 +1632,7 @@ class KodaSettings {
     bool? uiSounds,
     bool? autoDownloadLikes,
     bool? autoDownloadOnPlay,
+    bool? smartWifiOffline,
     double? offlineLimitGb,
     String? visibilityOnline,
     String? visibilityActivity,
@@ -1716,6 +1719,7 @@ class KodaSettings {
       uiSounds: uiSounds ?? this.uiSounds,
       autoDownloadLikes: autoDownloadLikes ?? this.autoDownloadLikes,
       autoDownloadOnPlay: autoDownloadOnPlay ?? this.autoDownloadOnPlay,
+      smartWifiOffline: smartWifiOffline ?? this.smartWifiOffline,
       offlineLimitGb: offlineLimitGb ?? this.offlineLimitGb,
       visibilityOnline: visibilityOnline ?? this.visibilityOnline,
       visibilityActivity: visibilityActivity ?? this.visibilityActivity,
@@ -1822,6 +1826,7 @@ class KodaSettings {
         uiSounds: j['uiSounds'] == true,
         autoDownloadLikes: j['autoDownloadLikes'] == true,
         autoDownloadOnPlay: j['autoDownloadOnPlay'] != false,
+        smartWifiOffline: j['smartWifiOffline'] == true,
         offlineLimitGb: (j['offlineLimitGb'] is num) ? (j['offlineLimitGb'] as num).toDouble() : 1.0,
         visibilityOnline: (j['visibilityOnline'] ?? 'all').toString(),
         visibilityActivity: (j['visibilityActivity'] ?? (j['hideNowPlaying'] == true ? 'none' : 'all')).toString(),
@@ -1913,6 +1918,7 @@ class KodaSettings {
         'uiSounds': uiSounds,
         'autoDownloadLikes': autoDownloadLikes,
         'autoDownloadOnPlay': autoDownloadOnPlay,
+        'smartWifiOffline': smartWifiOffline,
         'offlineLimitGb': offlineLimitGb,
         'visibilityOnline': visibilityOnline,
         'visibilityActivity': visibilityActivity,
@@ -1926,6 +1932,137 @@ class KodaSettings {
         'proxyMigratedV59': true,
         'scClientIdOverride': scClientIdOverride,
       };
+}
+
+class KodaJamMember {
+  final int tgId;
+  final String name;
+  final String avatarUrl;
+  const KodaJamMember({required this.tgId, required this.name, this.avatarUrl = ''});
+
+  factory KodaJamMember.fromJson(Map<String, dynamic> j) => KodaJamMember(
+        tgId: (j['tg_id'] is num) ? (j['tg_id'] as num).toInt() : 0,
+        name: (j['name'] ?? 'Слушатель').toString(),
+        avatarUrl: (j['avatar_url'] ?? '').toString(),
+      );
+}
+
+class KodaJamRoom {
+  final String code;
+  final int hostTgId;
+  final String hostName;
+  final String title;
+  final KodaTrack? track;
+  final List<KodaTrack> queue;
+  final int queueIndex;
+  final int positionSec;
+  final bool isPlaying;
+  final int rev;
+  final int updatedAtMs;
+  final List<KodaJamMember> members;
+
+  const KodaJamRoom({
+    required this.code,
+    required this.hostTgId,
+    required this.hostName,
+    required this.title,
+    this.track,
+    this.queue = const [],
+    this.queueIndex = 0,
+    this.positionSec = 0,
+    this.isPlaying = false,
+    this.rev = 1,
+    this.updatedAtMs = 0,
+    this.members = const [],
+  });
+
+  factory KodaJamRoom.fromJson(Map<String, dynamic> j) {
+    final q = <KodaTrack>[];
+    if (j['queue'] is List) {
+      for (final raw in j['queue'] as List) {
+        if (raw is Map) {
+          final tr = KodaTrack.fromJson(Map<String, dynamic>.from(raw));
+          if (tr.title.isNotEmpty) q.add(tr);
+        }
+      }
+    }
+    final tr = j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : (q.isNotEmpty ? q.first : null);
+    final mems = <KodaJamMember>[];
+    if (j['members'] is List) {
+      for (final raw in j['members'] as List) {
+        if (raw is Map) mems.add(KodaJamMember.fromJson(Map<String, dynamic>.from(raw)));
+      }
+    }
+    return KodaJamRoom(
+      code: (j['code'] ?? '').toString(),
+      hostTgId: (j['host_tg_id'] is num) ? (j['host_tg_id'] as num).toInt() : 0,
+      hostName: (j['host_name'] ?? 'Слушатель KODA').toString(),
+      title: (j['title'] ?? 'Совместный эфир').toString(),
+      track: tr,
+      queue: q,
+      queueIndex: (j['queue_index'] is num) ? (j['queue_index'] as num).toInt() : 0,
+      positionSec: (j['position_sec'] is num) ? (j['position_sec'] as num).toInt() : 0,
+      isPlaying: j['is_playing'] == true,
+      rev: (j['rev'] is num) ? (j['rev'] as num).toInt() : 1,
+      updatedAtMs: (j['updated_at'] is num) ? (j['updated_at'] as num).toInt() : 0,
+      members: mems,
+    );
+  }
+}
+
+class KodaHandoffSnapshot {
+  final String deviceId;
+  final String deviceName;
+  final KodaTrack track;
+  final List<KodaTrack> queue;
+  final int queueIndex;
+  final int positionSec;
+  final String contextLabel;
+  final int updatedAtMs;
+
+  const KodaHandoffSnapshot({
+    required this.deviceId,
+    required this.deviceName,
+    required this.track,
+    required this.queue,
+    required this.queueIndex,
+    required this.positionSec,
+    required this.contextLabel,
+    required this.updatedAtMs,
+  });
+
+  bool get isFresh =>
+      updatedAtMs > 0 &&
+      (DateTime.now().millisecondsSinceEpoch - updatedAtMs) < 24 * 60 * 60 * 1000;
+
+  static KodaHandoffSnapshot? fromJson(Map<String, dynamic> j) {
+    final devId = (j['device_id'] ?? '').toString().trim();
+    if (devId.isEmpty || j['track'] is! Map) return null;
+    final tr = KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map));
+    if (tr.title.isEmpty) return null;
+    final q = <KodaTrack>[];
+    if (j['queue'] is List) {
+      for (final raw in j['queue'] as List) {
+        if (raw is Map) {
+          final item = KodaTrack.fromJson(Map<String, dynamic>.from(raw));
+          if (item.title.isNotEmpty) q.add(item);
+        }
+      }
+    }
+    if (q.isEmpty) q.add(tr);
+    final rawIdx = (j['queue_index'] is num) ? (j['queue_index'] as num).toInt() : 0;
+    final safeIdx = rawIdx.clamp(0, q.length - 1);
+    return KodaHandoffSnapshot(
+      deviceId: devId,
+      deviceName: (j['device_name'] ?? 'Другое устройство').toString(),
+      track: tr,
+      queue: q,
+      queueIndex: safeIdx,
+      positionSec: (j['position_sec'] is num) ? (j['position_sec'] as num).toInt().clamp(0, 86400) : 0,
+      contextLabel: (j['context_label'] ?? 'Продолжить').toString(),
+      updatedAtMs: (j['updated_at'] is num) ? (j['updated_at'] as num).toInt() : 0,
+    );
+  }
 }
 
 class KodaQueueSnapshot {

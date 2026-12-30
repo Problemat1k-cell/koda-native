@@ -12,8 +12,28 @@ if os.path.exists(kt_root):
 
     kt_code = """package com.koda.player
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import android.media.audiofx.EnvironmentalReverb
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import android.os.Build
@@ -106,6 +126,58 @@ class MainActivity : AudioServiceActivity() {
                     pendingAction = null
                     result.success(act)
                 }
+                "secureRead" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    result.success(if (key.isNotEmpty()) KodaKeystoreVault.read(applicationContext, key) else null)
+                }
+                "secureWrite" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    val value = call.argument<String>("value") ?: ""
+                    result.success(if (key.isNotEmpty()) KodaKeystoreVault.write(applicationContext, key, value) else false)
+                }
+                "secureDelete" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    if (key.isNotEmpty()) KodaKeystoreVault.delete(applicationContext, key)
+                    result.success(null)
+                }
+                "isOnWifi" -> {
+                    val onWifi = try {
+                        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                        val net = cm?.activeNetwork
+                        val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                        caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    result.success(onWifi)
+                }
+                "shareImage" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val text = call.argument<String>("text") ?: ""
+                    val ok = try {
+                        val file = File(path)
+                        if (file.exists()) {
+                            val uri = FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.koda.fileprovider", file)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                if (text.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, text)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(intent, "Поделиться карточкой KODA"))
+                            true
+                        } else {
+                            false
+                        }
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    result.success(ok)
+                }
+                "recordAudioSnippet" -> {
+                    val durationMs = (call.argument<Int>("durationMs") ?: 5500).coerceIn(2500, 8000)
+                    recordSnippetForRecognition(durationMs, result)
+                }
                 "updateWidget" -> {
                     val title = call.argument<String>("title") ?: "Моя волна"
                     val artist = call.argument<String>("artist") ?: "KODA Music"
@@ -135,7 +207,9 @@ class MainActivity : AudioServiceActivity() {
             if (host == "auth") {
                 val token = data.getQueryParameter("token") ?: ""
                 if (token.isNotEmpty()) {
-                    dispatchWidgetOrShortcutAction("auth_token:$token")
+                    val linked = data.getQueryParameter("linked") ?: ""
+                    val prefix = if (linked.isNotEmpty()) "auth_linked:" else "auth_token:"
+                    dispatchWidgetOrShortcutAction("$prefix$token")
                     return
                 }
             }
@@ -232,10 +306,143 @@ class MainActivity : AudioServiceActivity() {
         } catch (_: Throwable) {}
     }
 
+    private var pendingRecordResult: MethodChannel.Result? = null
+    private var pendingRecordDurationMs: Int = 5500
+
+    private fun recordSnippetForRecognition(durationMs: Int, result: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingRecordResult = result
+            pendingRecordDurationMs = durationMs
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 4401)
+            return
+        }
+        startActualMediaRecording(durationMs, result)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4401) {
+            val cb = pendingRecordResult
+            pendingRecordResult = null
+            if (cb != null) {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    startActualMediaRecording(pendingRecordDurationMs, cb)
+                } else {
+                    cb.success(mapOf("error" to "Разрешите доступ к микрофону для распознавания треков"))
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startActualMediaRecording(durationMs: Int, result: MethodChannel.Result) {
+        val outFile = File(cacheDir, "koda_rec.m4a")
+        try {
+            if (outFile.exists()) outFile.delete()
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(applicationContext)
+            } else {
+                MediaRecorder()
+            }
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioSamplingRate(22050)
+            rec.setAudioEncodingBitRate(48000)
+            rec.setOutputFile(outFile.absolutePath)
+            rec.prepare()
+            rec.start()
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    rec.stop()
+                } catch (_: Throwable) {}
+                try {
+                    rec.release()
+                } catch (_: Throwable) {}
+                try {
+                    val bytes = outFile.readBytes()
+                    outFile.delete()
+                    if (bytes.isNotEmpty()) {
+                        result.success(mapOf("base64" to Base64.encodeToString(bytes, Base64.NO_WRAP)))
+                    } else {
+                        result.success(mapOf("error" to "Пустая запись с микрофона"))
+                    }
+                } catch (_: Throwable) {
+                    result.success(mapOf("error" to "Не удалось прочитать запись"))
+                }
+            }, durationMs.toLong())
+        } catch (_: Throwable) {
+            result.success(mapOf("error" to "Не удалось запустить запись с микрофона"))
+        }
+    }
+
     override fun onDestroy() {
         systemChannel = null
         releaseFx()
         super.onDestroy()
+    }
+}
+
+class KodaFileProvider : FileProvider()
+
+private object KodaKeystoreVault {
+    private const val PREFS_NAME = "koda_secure_vault"
+    private const val KEY_ALIAS = "koda_master_aes_v1"
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        gen.init(spec)
+        return gen.generateKey()
+    }
+
+    fun write(ctx: Context, key: String, value: String): Boolean {
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val enc = Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(key, "$iv:$enc")
+                .apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun read(ctx: Context, key: String): String? {
+        return try {
+            val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(key, null) ?: return null
+            val parts = raw.split(":")
+            if (parts.size != 2) return null
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val data = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(data), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun delete(ctx: Context, key: String) {
+        try {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(key).apply()
+        } catch (_: Throwable) {}
     }
 }
 """
@@ -871,6 +1078,7 @@ if os.path.exists(man_path):
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.RECORD_AUDIO",
     ]
     perm_block = "\n".join(
         f'    <uses-permission android:name="{p}" />' for p in perms if p not in m
@@ -879,6 +1087,13 @@ if os.path.exists(man_path):
         m = m.replace("<application", perm_block + "\n    <application", 1)
 
     os.makedirs(os.path.join(res_root, "xml"), exist_ok=True)
+    open(os.path.join(res_root, "xml", "koda_file_paths.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<paths>\n'
+        '    <cache-path name="koda_cache" path="." />\n'
+        '    <external-cache-path name="koda_ext_cache" path="." />\n'
+        '</paths>\n'
+    )
     open(os.path.join(res_root, "xml", "network_security_config.xml"), "w", encoding="utf-8").write(
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<network-security-config>\n'
@@ -948,6 +1163,16 @@ if os.path.exists(man_path):
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <provider
+            android:name="com.koda.player.KodaFileProvider"
+            android:authorities="${applicationId}.koda.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/koda_file_paths" />
+        </provider>
+
         <receiver
             android:name="com.koda.player.KodaWidgetProvider"
             android:label="@string/koda_widget_label"

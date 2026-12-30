@@ -6,6 +6,7 @@ import '../../../core/ui/koda_icons.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
+import 'koda_recap_screen.dart';
 
 class KodaStatsScreen extends StatefulWidget {
   final KodaStore store;
@@ -189,6 +190,57 @@ class _KodaStatsScreenState extends State<KodaStatsScreen> {
             physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 56),
             children: [
+              // KODA Recap Monthly Stories Hero Banner
+              if (store.historyEntries.isNotEmpty) ...[
+                KodaTapScale(
+                  scale: 0.97,
+                  onTap: () {
+                    store.hapticMedium();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => KodaRecapScreen(store: store)),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          p.lime.withValues(alpha: 0.22),
+                          p.surface2,
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(color: p.lime.withValues(alpha: 0.40), width: 0.9),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(color: p.lime, shape: BoxShape.circle),
+                          child: Center(child: KodaVectorIcon(KodaIcon.sparkles, size: 20, color: p.onLime)),
+                        ),
+                        const SizedBox(width: 13),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('KODA Recap · Итоги месяца', style: KodaType.title(p.text, size: 15, weight: FontWeight.w700)),
+                              const SizedBox(height: 2),
+                              Text('Смотреть сторис с главным артистом и топ-5 треками', style: KodaType.caption(p.text2, size: 12)),
+                            ],
+                          ),
+                        ),
+                        KodaVectorIcon(KodaIcon.chevronRight, size: 18, color: p.lime),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+
               // Balanced 4-Way Period Bar (Zero edge clipping!)
               Container(
                 padding: const EdgeInsets.all(4),

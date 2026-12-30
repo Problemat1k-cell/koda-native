@@ -13,6 +13,7 @@ import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
 import '../../social/screens/koda_community_screen.dart';
+import '../../social/widgets/koda_jam_sheet.dart';
 import '../../stats/screens/koda_stats_screen.dart';
 import '../../studio/screens/koda_artist_studio_screen.dart';
 import '../../taste/screens/koda_taste_screen.dart';
@@ -909,9 +910,58 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
         // 3 Hub Tiles: Статистика | Вкус | Комнаты & Чаты
         _hubShortcutRow(p),
 
+        // Shared Listening (Jam) Quick Card
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+          child: KodaCard(
+            radius: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            onTap: () => showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              builder: (_) => KodaJamSheet(store: store),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: store.inJam ? p.lime : p.surface2,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: KodaVectorIcon(KodaIcon.rooms, size: 18, color: store.inJam ? p.onLime : p.lime),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        store.inJam ? 'Jam активен · ${store.activeJam!.code}' : 'Совместный эфир (Jam)',
+                        style: KodaType.title(p.text, size: 14, weight: FontWeight.w700),
+                      ),
+                      Text(
+                        store.inJam
+                            ? '${store.activeJam!.members.length} в эфире · синхронное прослушивание'
+                            : 'Создать комнату или подключиться по 6-значному коду',
+                        style: KodaType.caption(p.text2, size: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                KodaVectorIcon(KodaIcon.chevronRight, size: 16, color: p.text3),
+              ],
+            ),
+          ),
+        ),
+
         // Friends & Live Activity
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
           child: KodaSectionHeader(title: 'Друзья', actionLabel: '+ Найти', onAction: _openFindFriendsSheet),
         ),
         if (store.friends.isEmpty)

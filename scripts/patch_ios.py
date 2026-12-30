@@ -44,6 +44,7 @@ if os.path.exists(plist_path):
     }
     pl["NSPhotoLibraryUsageDescription"] = "Выбор фото для аватара, баннера профиля и обложек релизов KODA"
     pl["NSCameraUsageDescription"] = "Съёмка фото для профиля KODA"
+    pl["NSMicrophoneUsageDescription"] = "Доступ к микрофону нужен для распознавания музыки вокруг в KODA Music"
     pl["CFBundleURLTypes"] = [
         {
             "CFBundleTypeRole": "Editor",
@@ -106,8 +107,10 @@ if os.path.exists(appdel_path):
                 "import AVFoundation\n"
                 "import MediaPlayer\n"
                 "import MediaToolbox\n"
+                "import Network\n"
                 "import ObjectiveC.runtime\n"
                 "import os.lock\n"
+                "import Security\n"
                 "import WidgetKit\n"
             ) + src
 
@@ -773,6 +776,9 @@ final class KodaSystemPlugin {
   private static var channel: FlutterMethodChannel?
   static var pendingAction: String?
   private static var lifecycleWired: Bool = false
+  private static var pathMonitor: NWPathMonitor?
+  private static var wifiConnected: Bool = false
+  private static var activeRecorder: AVAudioRecorder?
   private static var wasInBackground: Bool = false
   private static var resignedAt: Date?
 
@@ -785,6 +791,41 @@ final class KodaSystemPlugin {
         let act = KodaSystemPlugin.pendingAction
         KodaSystemPlugin.pendingAction = nil
         result(act)
+      case "secureRead":
+        if let args = call.arguments as? [String: Any],
+           let key = args["key"] as? String, !key.isEmpty {
+          result(KodaSystemPlugin.keychainRead(key: key))
+        } else {
+          result(nil)
+        }
+      case "secureWrite":
+        if let args = call.arguments as? [String: Any],
+           let key = args["key"] as? String, !key.isEmpty,
+           let value = args["value"] as? String {
+          result(KodaSystemPlugin.keychainWrite(key: key, value: value))
+        } else {
+          result(false)
+        }
+      case "secureDelete":
+        if let args = call.arguments as? [String: Any],
+           let key = args["key"] as? String, !key.isEmpty {
+          KodaSystemPlugin.keychainDelete(key: key)
+        }
+        result(nil)
+      case "isOnWifi":
+        result(KodaSystemPlugin.wifiConnected)
+      case "shareImage":
+        if let args = call.arguments as? [String: Any],
+           let path = args["path"] as? String, !path.isEmpty {
+          let text = args["text"] as? String ?? ""
+          KodaSystemPlugin.shareImage(path: path, text: text, result: result)
+        } else {
+          result(false)
+        }
+      case "recordAudioSnippet":
+        let args = call.arguments as? [String: Any]
+        let durationMs = (args?["durationMs"] as? Int) ?? 5500
+        KodaSystemPlugin.recordAudioSnippet(durationMs: durationMs, result: result)
       case "updateWidget":
         if let args = call.arguments as? [String: Any] {
           let title = args["title"] as? String ?? "Моя волна"
@@ -809,6 +850,7 @@ final class KodaSystemPlugin {
     }
     channel = ch
     wireDynamicIslandLifecycleObservers()
+    startWifiMonitorIfNeeded()
   }
 
   /// Native UIKit observers so returning from Dynamic Island (Home Screen, Lock Screen,
@@ -836,6 +878,105 @@ final class KodaSystemPlugin {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
       channel?.invokeMethod("onSystemAction", arguments: "resume_from_island")
     }
+  }
+
+  private static func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let keyWin = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? scenes.first?.windows.first
+    var vc = keyWin?.rootViewController
+    while let presented = vc?.presentedViewController {
+      vc = presented
+    }
+    return vc
+  }
+
+  private static func shareImage(path: String, text: String, result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      guard let img = UIImage(contentsOfFile: path), let vc = topViewController() else {
+        result(false)
+        return
+      }
+      var items: [Any] = [img]
+      if !text.isEmpty { items.append(text) }
+      let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+      if let pop = activity.popoverPresentationController {
+        pop.sourceView = vc.view
+        pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)
+      }
+      vc.present(activity, animated: true) {
+        result(true)
+      }
+    }
+  }
+
+  private static func requestMicPermission(_ completion: @escaping (Bool) -> Void) {
+    if #available(iOS 17.0, *) {
+      AVAudioApplication.requestRecordPermission { granted in
+        completion(granted)
+      }
+    } else {
+      AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        completion(granted)
+      }
+    }
+  }
+
+  private static func recordAudioSnippet(durationMs: Int, result: @escaping FlutterResult) {
+    let clampedMs = max(2500, min(8000, durationMs))
+    let session = AVAudioSession.sharedInstance()
+    requestMicPermission { granted in
+      guard granted else {
+        DispatchQueue.main.async {
+          result(["error": "Разрешите доступ к микрофону в Настройках iPhone"])
+        }
+        return
+      }
+      DispatchQueue.main.async {
+        let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_rec.m4a")
+        try? FileManager.default.removeItem(at: outUrl)
+        do {
+          try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+          try session.setActive(true)
+          let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 22050,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 48000,
+            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
+          ]
+          let rec = try AVAudioRecorder(url: outUrl, settings: settings)
+          activeRecorder = rec
+          rec.record()
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(clampedMs)) {
+            rec.stop()
+            activeRecorder = nil
+            let data = try? Data(contentsOf: outUrl)
+            try? FileManager.default.removeItem(at: outUrl)
+            try? session.setCategory(.playback, mode: .default, options: [])
+            try? session.setActive(true)
+            if let d = data, !d.isEmpty {
+              result(["base64": d.base64EncodedString()])
+            } else {
+              result(["error": "Не удалось записать аудиофрагмент"])
+            }
+          }
+        } catch {
+          try? session.setCategory(.playback, mode: .default, options: [])
+          try? session.setActive(true)
+          result(["error": "Не удалось запустить микрофон"])
+        }
+      }
+    }
+  }
+
+  private static func startWifiMonitorIfNeeded() {
+    guard pathMonitor == nil else { return }
+    let mon = NWPathMonitor()
+    mon.pathUpdateHandler = { path in
+      wifiConnected = path.status == .satisfied && path.usesInterfaceType(.wifi)
+    }
+    mon.start(queue: DispatchQueue.global(qos: .utility))
+    pathMonitor = mon
   }
 
   private static func wireDynamicIslandLifecycleObservers() {
@@ -882,7 +1023,9 @@ final class KodaSystemPlugin {
        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
        let token = comps.queryItems?.first(where: { $0.name == "token" })?.value,
        !token.isEmpty {
-      dispatch(action: "auth_token:\(token)")
+      let linked = comps.queryItems?.first(where: { $0.name == "linked" })?.value
+      let prefix = (linked != nil && !linked!.isEmpty) ? "auth_linked:" : "auth_token:"
+      dispatch(action: "\(prefix)\(token)")
       return true
     }
     if !host.isEmpty {
@@ -940,6 +1083,7 @@ final class KodaSystemPlugin {
     var req = URLRequest(url: url, timeoutInterval: 9.0)
     req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
     req.setValue("image/*", forHTTPHeaderField: "Accept")
+    req.setValue("koda-native-v5", forHTTPHeaderField: "X-Koda-Client")
     URLSession.shared.dataTask(with: req) { data, _, _ in
       guard let data = data, let img = UIImage(data: data) else { return }
       let side: CGFloat = 200
@@ -1001,6 +1145,45 @@ final class KodaSystemPlugin {
         lastCoverUrl = cover
       }
     }
+  }
+
+  // MARK: - Hardware-backed iOS Keychain (works on App Store, Xcode & ESign without custom access groups)
+  private static let keychainService = "com.koda.player.secure"
+
+  private static func keychainRead(key: String) -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess, let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  private static func keychainWrite(key: String, value: String) -> Bool {
+    guard let data = value.data(using: .utf8) else { return false }
+    keychainDelete(key: key)
+    let addQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+      kSecValueData as String: data
+    ]
+    return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+  }
+
+  private static func keychainDelete(key: String) {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key
+    ]
+    SecItemDelete(query as CFDictionary)
   }
 
   static func mapShortcut(_ type: String) -> String? {
@@ -1145,9 +1328,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>5.9.2</string>
+    <string>6.0.0</string>
     <key>CFBundleVersion</key>
-    <string>592</string>
+    <string>600</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

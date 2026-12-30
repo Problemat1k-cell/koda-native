@@ -1159,6 +1159,15 @@ class KodaSettingsCacheScreen extends StatelessWidget {
                   value: s.autoDownloadOnPlay,
                   onChanged: (v) => store.updateSettings(s.copyWith(autoDownloadOnPlay: v)),
                 ),
+                Divider(height: 20, color: p.border),
+                KodaSettingsSwitchRow(
+                  title: 'Умный авто-офлайн по Wi-Fi',
+                  subtitle: store.wifiOfflineRunning
+                      ? 'Идёт фоновая докачка треков по Wi-Fi...'
+                      : 'Тихо докачивать до 25 недавних и любимых треков только по Wi-Fi',
+                  value: s.smartWifiOffline,
+                  onChanged: (v) => store.updateSettings(s.copyWith(smartWifiOffline: v)),
+                ),
                 Divider(height: 22, color: p.border),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,

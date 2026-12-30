@@ -11,6 +11,7 @@ import '../../../core/ui/koda_wave_ribbon.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
+import '../../social/widgets/koda_jam_sheet.dart';
 import '../../player/widgets/koda_track_sheets.dart';
 import '../../taste/screens/koda_taste_screen.dart';
 import '../../wave/screens/koda_wave_studio_screen.dart';
@@ -615,6 +616,156 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
               ),
             ),
           ),
+
+          // Active Jam Live Pill on Home
+          if (store.inJam)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+                child: KodaCard(
+                  radius: 18,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  onTap: () => showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => KodaJamSheet(store: store),
+                  ),
+                  child: Row(
+                    children: [
+                      KodaMiniWaveBars(playing: store.isPlaying, color: p.lime, height: 12),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'JAM · ${store.activeJam!.code} · ${store.activeJam!.members.length} в эфире',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KodaType.monoStyle(p.lime, size: 11.5, weight: FontWeight.w700, spacing: 1.0),
+                        ),
+                      ),
+                      KodaVectorIcon(KodaIcon.chevronRight, size: 16, color: p.text2),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          // Cross-Device Handoff card ("Продолжить с iPhone / Android / Windows")
+          if (store.hasVisibleHandoff)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+                child: KodaCard(
+                  radius: 18,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    children: [
+                      KodaCoverArt(
+                        url: store.remoteHandoff!.track.cover,
+                        size: 42,
+                        radius: 10,
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Продолжить с ${store.remoteHandoff!.deviceName}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: KodaType.caption(p.lime, size: 11.5, weight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              '${store.remoteHandoff!.track.title} · ${formatDurationSec(store.remoteHandoff!.positionSec)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: KodaType.title(p.text, size: 13.5, weight: FontWeight.w700),
+                            ),
+                            Text(
+                              store.remoteHandoff!.track.primaryArtist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: KodaType.caption(p.text3, size: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      KodaTapScale(
+                        scale: 0.90,
+                        onTap: store.resumeFromHandoff,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(color: p.lime, shape: BoxShape.circle),
+                          child: Center(child: KodaVectorIcon(KodaIcon.play, size: 14, color: p.onLime)),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: store.dismissHandoff,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: KodaVectorIcon(KodaIcon.close, size: 14, color: p.text3),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          // Subtle dismissible in-app update pill (only appears when a newer GitHub Release exists)
+          if (store.hasVisibleUpdate)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+                child: KodaCard(
+                  radius: 18,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    children: [
+                      KodaVectorIcon(KodaIcon.download, size: 16, color: p.lime),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Доступна KODA ${store.availableUpdate!.version}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KodaType.caption(p.text, size: 13, weight: FontWeight.w600),
+                        ),
+                      ),
+                      KodaTapScale(
+                        scale: 0.92,
+                        onTap: store.openUpdateDownload,
+                        child: Container(
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: p.lime,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text('Обновить', style: KodaType.caption(p.onLime, size: 11.5, weight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: store.dismissAvailableUpdate,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: KodaVectorIcon(KodaIcon.close, size: 14, color: p.text3),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
 
           // Optional inline quick-filter bar (only if user enables `homeShowQuickChips` in Settings → Главная)
           if (s.homeShowQuickChips)

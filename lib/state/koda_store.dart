@@ -14,6 +14,7 @@ import '../data/services/koda_api.dart';
 import '../data/services/koda_gateway.dart';
 import '../data/services/koda_audio_engine.dart';
 import '../data/services/koda_offline.dart';
+import '../data/services/koda_secure_storage.dart';
 import '../data/wave/wave_engine_v3.dart';
 
 class KodaStore extends ChangeNotifier {
@@ -41,6 +42,9 @@ class KodaStore extends ChangeNotifier {
   static const _kPendingLikeKeys = 'koda_v5_pending_like_keys';
   static const _kPendingUnlikeKeys = 'koda_v5_pending_unlike_keys';
   static const _kSyncedAccountToken = 'koda_v5_synced_account_token';
+  static const _kLastUpdateCheckMs = 'koda_v5_last_update_check_ms';
+  static const _kDismissedUpdateTag = 'koda_v5_dismissed_update_tag';
+  static const _kDeviceId = 'koda_v5_device_id';
 
   final KodaApiClient api;
   final KodaAudioEngine audio;
@@ -156,6 +160,28 @@ class KodaStore extends ChangeNotifier {
   int _googleAuthPendingUntilMs = 0;
   final Map<String, int> _chartFetchedAtMs = {};
   List<String> _livePopularQueries = const [];
+  KodaAppUpdate? _availableUpdate;
+  String _dismissedUpdateTag = '';
+  int _lastUpdateCheckMs = 0;
+  bool _checkingUpdate = false;
+
+  // --- Unified KODA ID (Telegram <-> Google), Cross-Device Handoff, Smart Wi-Fi Offline & Dual-Deck Crossfade ---
+  bool _linkedGoogle = false;
+  bool _linkedTelegram = false;
+  String _linkedGoogleEmail = '';
+  String _deviceId = '';
+  KodaHandoffSnapshot? _remoteHandoff;
+  int _dismissedHandoffTs = 0;
+  int _lastHandoffPushMs = 0;
+  int _lastResumeSyncMs = 0;
+  bool _wifiOfflineRunning = false;
+  int _crossfadeTriggeredSeq = -1;
+
+  // --- Jam (Shared Listening Room) ---
+  KodaJamRoom? _activeJam;
+  Timer? _jamPollTimer;
+  int _jamLastAppliedRev = 0;
+  bool _applyingRemoteJam = false;
   final Map<String, bool> _preferredUncensoredByTrack = {};
   String _lastNowPlayingSig = '';
   int _lastNowPlayingMs = 0;
@@ -261,7 +287,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '5.9.2';
+  static const String appVersion = '6.0.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -275,6 +301,30 @@ class KodaStore extends ChangeNotifier {
     return rem > 0 ? rem + 1 : 0;
   }
   String? get statusMessage => _statusMessage;
+  KodaAppUpdate? get availableUpdate => _availableUpdate;
+  bool get checkingUpdate => _checkingUpdate;
+  bool get hasVisibleUpdate => _availableUpdate != null && _availableUpdate!.tag != _dismissedUpdateTag;
+  bool get linkedGoogle => _linkedGoogle;
+  bool get linkedTelegram => _linkedTelegram;
+  String get linkedGoogleEmail => _linkedGoogleEmail;
+  bool get wifiOfflineRunning => _wifiOfflineRunning;
+  KodaJamRoom? get activeJam => _activeJam;
+  bool get inJam => _activeJam != null;
+  bool get isJamHost => _activeJam != null && _profile != null && _activeJam!.hostTgId == _profile!.id;
+  KodaHandoffSnapshot? get remoteHandoff => _remoteHandoff;
+  bool get hasVisibleHandoff =>
+      _remoteHandoff != null &&
+      _remoteHandoff!.isFresh &&
+      _remoteHandoff!.updatedAtMs != _dismissedHandoffTs &&
+      _remoteHandoff!.deviceId != _deviceId;
+
+  String get _deviceName {
+    if (Platform.isIOS) return 'iPhone';
+    if (Platform.isAndroid) return 'Android';
+    if (Platform.isWindows) return 'Windows';
+    if (Platform.isMacOS) return 'Mac';
+    return 'KODA';
+  }
 
   bool isLiked(KodaTrack t) => _likes.any((x) => x.trackKey == t.trackKey);
   bool isOfflineSaved(KodaTrack t) => offline.isSaved(t.trackKey);
@@ -500,6 +550,10 @@ class KodaStore extends ChangeNotifier {
     _bumpThemeIfChanged();
     unawaited(_syncNativeWidget());
     unawaited(_refreshSceneCovers());
+    unawaited(checkForUpdates(manual: false));
+    if (_settings.smartWifiOffline) {
+      unawaited(_runSmartWifiOfflineSync());
+    }
     notifyListeners();
   }
 
@@ -541,6 +595,9 @@ class KodaStore extends ChangeNotifier {
           unawaited(_persistQueueSnapshot());
         }
         unawaited(_pushNowPlaying());
+        if (_activeJam != null && !_applyingRemoteJam) {
+          unawaited(_pushJamUpdate());
+        }
         notifyListeners();
       }
     });
@@ -559,6 +616,7 @@ class KodaStore extends ChangeNotifier {
         _lastQueueSaveSec = pos.inSeconds;
         unawaited(_persistQueueSnapshot());
       }
+      _checkSeamlessTransitionTrigger(pos);
     });
 
     audio.durationStream.listen((dur) {
@@ -569,7 +627,30 @@ class KodaStore extends ChangeNotifier {
   Future<void> _loadLocalState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _sessionToken = prefs.getString(_kToken) ?? '';
+      _lastUpdateCheckMs = prefs.getInt(_kLastUpdateCheckMs) ?? 0;
+      _dismissedUpdateTag = prefs.getString(_kDismissedUpdateTag) ?? '';
+      var devId = prefs.getString(_kDeviceId) ?? '';
+      if (devId.isEmpty) {
+        final rnd = Random();
+        devId = '${Platform.operatingSystem}_${DateTime.now().millisecondsSinceEpoch}_${rnd.nextInt(999999)}';
+        await prefs.setString(_kDeviceId, devId);
+      }
+      _deviceId = devId;
+
+      // Read session token from hardware-backed iOS Keychain / Android Keystore first,
+      // migrating legacy plaintext SharedPreferences token automatically if present.
+      String tok = await KodaSecureStorage.read('session_token') ?? '';
+      if (tok.isEmpty) {
+        final legacy = prefs.getString(_kToken) ?? '';
+        if (legacy.isNotEmpty) {
+          tok = legacy;
+          final migrated = await KodaSecureStorage.write('session_token', legacy);
+          if (migrated) {
+            await prefs.remove(_kToken);
+          }
+        }
+      }
+      _sessionToken = tok;
 
       final pRaw = prefs.getString(_kProfile);
       if (pRaw != null && pRaw.isNotEmpty) {
@@ -717,15 +798,29 @@ class KodaStore extends ChangeNotifier {
   Future<void> persistSnapshotNow() async {
     _lastQueueSaveSec = positionNotifier.value.inSeconds;
     await _persistQueueSnapshot();
-    if (_cloudStateDirty && _sessionToken.isNotEmpty) {
-      unawaited(_pushCloudStateNow());
+    if (_sessionToken.isNotEmpty) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final shouldPushHandoff = currentTrack != null && (nowMs - _lastHandoffPushMs) > 15000;
+      if (_cloudStateDirty || shouldPushHandoff) {
+        unawaited(_pushCloudStateNow(includeHandoff: shouldPushHandoff));
+      }
     }
   }
 
   Future<void> _persistLocalState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kToken, _sessionToken);
+      if (_sessionToken.isEmpty) {
+        await KodaSecureStorage.delete('session_token');
+        await prefs.remove(_kToken);
+      } else {
+        final storedSecure = await KodaSecureStorage.write('session_token', _sessionToken);
+        if (storedSecure) {
+          await prefs.remove(_kToken);
+        } else {
+          await prefs.setString(_kToken, _sessionToken);
+        }
+      }
       if (_profile != null) {
         await prefs.setString(_kProfile, jsonEncode(_profile!.toJson()));
       } else {
@@ -1601,6 +1696,9 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack = false;
       unawaited(_persistQueueSnapshot());
       unawaited(_pushNowPlaying());
+      if (_activeJam != null && !_applyingRemoteJam) {
+        unawaited(_pushJamUpdate(positionOverrideSec: startAt?.inSeconds ?? 0));
+      }
       unawaited(_ensureInfiniteWaveTail());
       _schedulePrefetchNextTrack(seq);
       if (!track.cover.startsWith('http')) unawaited(_hydrateCoverAt(_queueIndex, track));
@@ -1724,16 +1822,28 @@ class KodaStore extends ChangeNotifier {
 
   /// Spotify-style Instant Next: resolves next track URL at 1.2s, and silently pre-caches its audio file
   /// to local disk at 3.2s so tapping Next or auto-advancing starts in ~50ms with zero buffering!
-  void _schedulePrefetchNextTrack(int seq) {
+  void _schedulePrefetchNextTrack(int seq, {int delayMs = 1200}) {
     _prefetchTimer?.cancel();
     _nextPreCacheTimer?.cancel();
-    _prefetchTimer = Timer(const Duration(milliseconds: 1200), () async {
+    _prefetchTimer = Timer(Duration(milliseconds: delayMs.clamp(1200, 15000)), () async {
       if (seq != _playSeq) return;
       if (_queueIndex + 1 >= _queue.length) return;
       final nextTr = _queue[_queueIndex + 1];
+      final wantDualDeck = _settings.gaplessPlayback || _settings.crossfadeSec > 0;
+      final localPath = offline.localPathFor(nextTr.trackKey);
+      if (localPath != null) {
+        if (wantDualDeck && seq == _playSeq) {
+          unawaited(audio.prepareNextDeck(trackKey: nextTr.trackKey, localFilePath: localPath));
+        }
+        return;
+      }
       final info = await _prewarmTrack(nextTr);
-      if (seq != _playSeq || info == null || !_settings.autoDownloadOnPlay || isOfflineSaved(nextTr)) return;
-      final preUrl = info.url;
+      if (seq != _playSeq || info == null) return;
+      final preUrl = KodaGateway.rewriteStreamUrl(info.url);
+      if (wantDualDeck) {
+        unawaited(audio.prepareNextDeck(trackKey: nextTr.trackKey, streamUrl: preUrl));
+      }
+      if (!_settings.autoDownloadOnPlay || isOfflineSaved(nextTr)) return;
       _nextPreCacheTimer = Timer(const Duration(seconds: 2), () {
         if (seq != _playSeq) return;
         if (!isOfflineSaved(nextTr)) {
@@ -1741,6 +1851,68 @@ class KodaStore extends ChangeNotifier {
         }
       });
     });
+  }
+
+  void _checkSeamlessTransitionTrigger(Duration pos) {
+    if (!_isPlaying || _loadingTrack || _repeatMode == KodaRepeatMode.one) return;
+    if (_playSeq == _crossfadeTriggeredSeq) return;
+    if (_queueIndex + 1 >= _queue.length) return;
+    if (_shuffle && _queue.length > 2 && !_isWaveContext) return;
+    final dur = durationNotifier.value;
+    if (dur.inSeconds < 12) return;
+    final remMs = dur.inMilliseconds - pos.inMilliseconds;
+    if (remMs <= 20) return;
+
+    final cfSec = _settings.crossfadeSec;
+    if (cfSec > 0 && dur.inSeconds >= (cfSec + 8) && remMs <= cfSec * 1000 && remMs > 250) {
+      if (audio.preparedTrackKey == _queue[_queueIndex + 1].trackKey && audio.isStandbyReady) {
+        _crossfadeTriggeredSeq = _playSeq;
+        unawaited(_performSeamlessDeckAdvance(crossfadeSec: cfSec));
+      }
+    } else if (cfSec == 0 && _settings.gaplessPlayback && remMs <= 240) {
+      if (audio.preparedTrackKey == _queue[_queueIndex + 1].trackKey && audio.isStandbyReady) {
+        _crossfadeTriggeredSeq = _playSeq;
+        unawaited(_performSeamlessDeckAdvance(crossfadeSec: 0));
+      }
+    }
+  }
+
+  Future<bool> _performSeamlessDeckAdvance({required int crossfadeSec}) async {
+    if (_queueIndex + 1 >= _queue.length) return false;
+    final nextIdx = _queueIndex + 1;
+    final nextTr = _queue[nextIdx];
+    // AUDIT FIX: Capture completed track's listening stats BEFORE transitionToPreparedDeck resets positionNotifier to 0!
+    final prevPosSec = positionNotifier.value.inSeconds;
+    final switched = await audio.transitionToPreparedDeck(track: nextTr, crossfadeSec: crossfadeSec);
+    if (!switched) return false;
+
+    positionNotifier.value = Duration(seconds: prevPosSec);
+    _recordCurrentOutcome(skipped: false);
+
+    _playSeq++;
+    final seq = _playSeq;
+    _queueIndex = nextIdx;
+    _loadingTrack = false;
+    _hasRestoredPosition = false;
+    _currentTrackUncensored = _preferredUncensoredByTrack[nextTr.trackKey] ?? _settings.uncensoredMode;
+    positionNotifier.value = Duration.zero;
+    durationNotifier.value = Duration(seconds: nextTr.duration);
+    _updateDynamicTint(nextTr);
+    unawaited(audio.setLockScreenLiked(isLiked(nextTr)));
+    unawaited(_persistQueueSnapshot());
+    unawaited(_pushNowPlaying());
+    if (_activeJam != null && !_applyingRemoteJam) {
+      unawaited(_pushJamUpdate(positionOverrideSec: 0));
+    }
+    if (_isWaveContext && _queue.length - _queueIndex <= 8) {
+      unawaited(_ensureInfiniteWaveTail());
+    }
+    // AUDIT FIX: Wait until outgoing deck finishes fading out before staging the next standby track!
+    final nextPrefetchDelayMs = crossfadeSec > 0 ? (crossfadeSec + 1) * 1000 : 1200;
+    _schedulePrefetchNextTrack(seq, delayMs: nextPrefetchDelayMs);
+    if (!nextTr.cover.startsWith('http')) unawaited(_hydrateCoverAt(_queueIndex, nextTr));
+    notifyListeners();
+    return true;
   }
 
   Future<void> _prefetchNextTrack() async {
@@ -1816,12 +1988,19 @@ class KodaStore extends ChangeNotifier {
   }
 
   Future<void> _onTrackNaturallyCompleted() async {
-    _recordCurrentOutcome(skipped: false);
     if (_repeatMode == KodaRepeatMode.one) {
+      _recordCurrentOutcome(skipped: false);
       await seekTo(Duration.zero);
       await audio.play();
       return;
     }
+    if ((_settings.gaplessPlayback || _settings.crossfadeSec > 0) &&
+        !(_shuffle && _queue.length > 2 && !_isWaveContext) &&
+        _queueIndex + 1 < _queue.length) {
+      final ok = await _performSeamlessDeckAdvance(crossfadeSec: 0);
+      if (ok) return;
+    }
+    _recordCurrentOutcome(skipped: false);
     await nextTrack(userInitiated: false);
   }
 
@@ -1894,15 +2073,20 @@ class KodaStore extends ChangeNotifier {
 
   Future<void> seekTo(Duration position) async {
     _hasRestoredPosition = false;
+    _crossfadeTriggeredSeq = -1;
     positionNotifier.value = position;
     await audio.seek(position);
     _lastQueueSaveSec = position.inSeconds;
     unawaited(_persistQueueSnapshot());
+    if (_activeJam != null && !_applyingRemoteJam) {
+      unawaited(_pushJamUpdate(positionOverrideSec: position.inSeconds));
+    }
   }
 
   void toggleShuffle() {
     hapticSelection();
     _shuffle = !_shuffle;
+    audio.invalidateStandby();
     unawaited(_persistQueueSnapshot());
     notifyListeners();
   }
@@ -2581,11 +2765,118 @@ class KodaStore extends ChangeNotifier {
     });
   }
 
-  Future<void> _pushCloudStateNow() async {
+  Map<String, dynamic>? _buildHandoffPayload() {
+    final cur = currentTrack;
+    if (cur == null || _deviceId.isEmpty || _settings.privateSession) return null;
+    final start = (_queueIndex - 2).clamp(0, _queue.length);
+    final end = (start + 15).clamp(start, _queue.length);
+    final slice = _queue.sublist(start, end);
+    final relIdx = (_queueIndex - start).clamp(0, slice.isEmpty ? 0 : slice.length - 1);
+    return {
+      'device_id': _deviceId,
+      'device_name': _deviceName,
+      'context_label': _playContext,
+      'position_sec': positionNotifier.value.inSeconds,
+      'queue_index': relIdx,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+      'track': _compactTrack(cur),
+      'queue': slice.map(_compactTrack).toList(),
+    };
+  }
+
+  Future<void> _pushCloudStateNow({bool includeHandoff = true}) async {
     if (_sessionToken.isEmpty) return;
     _cloudStateBackupTimer?.cancel();
-    final ok = await api.saveSettings(_sessionToken, _settings, cloudState: _buildCloudStatePayload());
-    if (ok) _cloudStateDirty = false;
+    final handoff = includeHandoff ? _buildHandoffPayload() : null;
+    final ok = await api.saveSettings(
+      _sessionToken,
+      _settings,
+      cloudState: _buildCloudStatePayload(),
+      handoff: handoff,
+    );
+    if (ok) {
+      _cloudStateDirty = false;
+      if (handoff != null) _lastHandoffPushMs = DateTime.now().millisecondsSinceEpoch;
+    }
+  }
+
+  Future<void> resumeFromHandoff() async {
+    final h = _remoteHandoff;
+    if (h == null) return;
+    hapticMedium();
+    _dismissedHandoffTs = h.updatedAtMs;
+    _remoteHandoff = null;
+    _queue = List<KodaTrack>.from(h.queue);
+    _queueIndex = h.queueIndex.clamp(0, _queue.length - 1);
+    _playContext = h.contextLabel.isNotEmpty ? h.contextLabel : 'Продолжить с ${h.deviceName}';
+    notifyListeners();
+    await _startCurrentTrack(
+      autoPlay: true,
+      startAt: Duration(seconds: h.positionSec),
+    );
+    showToast('Продолжено с ${h.deviceName}');
+  }
+
+  void dismissHandoff() {
+    if (_remoteHandoff != null) {
+      _dismissedHandoffTs = _remoteHandoff!.updatedAtMs;
+      _remoteHandoff = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshHandoffOnResume() async {
+    if (_sessionToken.isEmpty) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if ((nowMs - _lastResumeSyncMs) < 180000) return;
+    _lastResumeSyncMs = nowMs;
+    await syncCloudLibrary();
+  }
+
+  /// Smart Wi-Fi Auto-Offline: quietly caches up to 25 recent + liked tracks ONLY while on Wi-Fi!
+  Future<void> _runSmartWifiOfflineSync() async {
+    if (!_settings.smartWifiOffline || _wifiOfflineRunning) return;
+    final onWifi = await KodaSecureStorage.isOnWifi();
+    if (!onWifi) return;
+
+    _wifiOfflineRunning = true;
+    notifyListeners();
+    try {
+      final candidates = <KodaTrack>[];
+      final seen = <String>{};
+      for (final t in [...recentTracks.take(15), ..._likes.take(20)]) {
+        if (candidates.length >= 25) break;
+        if (isOfflineSaved(t)) continue;
+        if (seen.add(t.trackKey)) candidates.add(t);
+      }
+      int cachedNow = 0;
+      for (final tr in candidates) {
+        if (!_settings.smartWifiOffline) break;
+        if (cachedNow > 0 && cachedNow % 4 == 0) {
+          final stillWifi = await KodaSecureStorage.isOnWifi();
+          if (!stillWifi) break;
+        }
+        if (isOfflineSaved(tr)) continue;
+        final mode = _preferredUncensoredByTrack[tr.trackKey] ?? _settings.uncensoredMode;
+        final info = await api.resolveStream(tr, uncensored: mode, quality: _settings.audioQuality);
+        if (info == null || info.url.contains('.m3u8')) continue;
+        final ok = await offline.saveTrack(
+          tr,
+          KodaGateway.rewriteStreamUrl(info.url),
+          limitGb: _settings.offlineLimitGb,
+          isAutoCache: true,
+        );
+        if (ok) {
+          cachedNow++;
+          notifyListeners();
+        }
+        await Future.delayed(const Duration(milliseconds: 900));
+      }
+    } catch (_) {
+    } finally {
+      _wifiOfflineRunning = false;
+      notifyListeners();
+    }
   }
 
   void _mergeCloudState(Map<String, dynamic> cs) {
@@ -2732,7 +3023,43 @@ class KodaStore extends ChangeNotifier {
     }
   }
 
-  Future<String?> loginWithSessionToken(String rawToken, {String providerLabel = 'Google'}) async {
+  Future<void> startLinkGoogle() async {
+    if (_sessionToken.isEmpty) {
+      showToast('Сначала войдите в аккаунт');
+      return;
+    }
+    hapticLight();
+    showToast('Подготавливаем привязку Google...');
+    final res = await api.createAccountLinkToken(_sessionToken);
+    if (!res.ok || res.linkToken == null) {
+      showToast(res.error ?? 'Не удалось создать ссылку привязки');
+      return;
+    }
+    final url = Uri.tryParse(api.googleLinkUrl(res.linkToken!));
+    if (url == null || url.scheme.toLowerCase() != 'https') return;
+    _googleAuthPendingUntilMs = DateTime.now().millisecondsSinceEpoch + 5 * 60 * 1000;
+    final ok = await launchUrl(url, mode: LaunchMode.externalApplication);
+    if (!ok) {
+      _googleAuthPendingUntilMs = 0;
+      showToast('Не удалось открыть браузер для привязки Google');
+    }
+  }
+
+  Future<String?> linkTelegramWithCode(String code) async {
+    if (_sessionToken.isEmpty) return 'Сначала войдите в аккаунт';
+    final res = await api.linkTelegramCode(_sessionToken, code);
+    if (!res.ok || res.token == null) return res.error ?? 'Не удалось привязать Telegram';
+    _sessionToken = res.token!;
+    if (res.user != null) _profile = res.user;
+    _linkedTelegram = true;
+    _linkedGoogle = true;
+    await _persistLocalState();
+    await syncCloudLibrary();
+    showToast('Telegram и Google объединены в единый KODA ID');
+    return null;
+  }
+
+  Future<String?> loginWithSessionToken(String rawToken, {String providerLabel = 'Google', bool linked = false}) async {
     final token = rawToken.trim();
     if (!_sessionTokenRe.hasMatch(token)) {
       const msg = 'Недействительный токен авторизации';
@@ -2759,7 +3086,7 @@ class KodaStore extends ChangeNotifier {
     await _persistLocalState();
     await syncCloudLibrary(prefetched: check);
     unawaited(refreshWave(startPlayback: false));
-    showToast('Вход через $providerLabel выполнен');
+    showToast(linked ? '$providerLabel привязан к вашему KODA ID' : 'Вход через $providerLabel выполнен');
     return null;
   }
 
@@ -2783,7 +3110,19 @@ class KodaStore extends ChangeNotifier {
 
     final bool firstLoginForAccount = _syncedAccountToken != _sessionToken;
     _isAdmin = res.isAdmin;
+    _linkedGoogle = res.linkedGoogle;
+    _linkedTelegram = res.linkedTelegram;
+    _linkedGoogleEmail = res.linkedGoogleEmail;
     if (res.profile != null) _profile = res.profile;
+    final h = res.handoff;
+    if (h != null && h.isFresh && h.deviceId != _deviceId && h.updatedAtMs != _dismissedHandoffTs) {
+      final sameTrackNow = currentTrack != null &&
+          currentTrack!.trackKey == h.track.trackKey &&
+          (positionNotifier.value.inSeconds - h.positionSec).abs() < 12;
+      if (!sameTrackNow) {
+        _remoteHandoff = h;
+      }
+    }
     _artistVerification = res.artistVerification;
     _myReleases = res.myReleases;
     _approvedReleases = res.approvedReleases;
@@ -2849,6 +3188,7 @@ class KodaStore extends ChangeNotifier {
   }
 
   Future<void> updateSettings(KodaSettings next) async {
+    final prevWifiOffline = _settings.smartWifiOffline;
     final proxyChanged = _settings.proxyMode != next.proxyMode ||
         _settings.customProxyUrl != next.customProxyUrl ||
         _settings.proxyCovers != next.proxyCovers;
@@ -2869,8 +3209,15 @@ class KodaStore extends ChangeNotifier {
     _waveConfig = _waveConfig.copyWith(source: KodaWaveSource.fromId(next.waveSource));
     notifyListeners();
     unawaited(_persistLocalState());
-    unawaited(api.saveSettings(_sessionToken, next, cloudState: _buildCloudStatePayload()));
+    final justEnabledWifiOffline = !prevWifiOffline && next.smartWifiOffline;
+    unawaited(api.saveSettings(
+      _sessionToken,
+      next,
+      cloudState: _buildCloudStatePayload(),
+      handoff: _buildHandoffPayload(),
+    ));
     if (next.offlineLimitGb > 0) unawaited(offline.enforceLimit(next.offlineLimitGb));
+    if (justEnabledWifiOffline) unawaited(_runSmartWifiOfflineSync());
   }
 
   Future<void> updateProfile({
@@ -3044,7 +3391,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '5.9.2',
+        'version': '6.0.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),
@@ -3089,11 +3436,272 @@ class KodaStore extends ChangeNotifier {
     }
   }
 
+  Future<void> checkForUpdates({bool manual = false}) async {
+    if (_checkingUpdate) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!manual && (nowMs - _lastUpdateCheckMs) < 12 * 60 * 60 * 1000) return;
+    _checkingUpdate = true;
+    if (manual) notifyListeners();
+    try {
+      final upd = await api.checkAppUpdate(appVersion);
+      _lastUpdateCheckMs = DateTime.now().millisecondsSinceEpoch;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kLastUpdateCheckMs, _lastUpdateCheckMs);
+      _availableUpdate = upd;
+      if (manual) {
+        if (upd != null) {
+          _dismissedUpdateTag = '';
+          await prefs.remove(_kDismissedUpdateTag);
+          showToast('Доступна KODA ${upd.version}');
+        } else {
+          showToast('Установлена актуальная версия ($appVersion)');
+        }
+      }
+    } catch (_) {
+      if (manual) showToast('Не удалось проверить обновления');
+    } finally {
+      _checkingUpdate = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> dismissAvailableUpdate() async {
+    final upd = _availableUpdate;
+    if (upd == null) return;
+    _dismissedUpdateTag = upd.tag;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kDismissedUpdateTag, upd.tag);
+    } catch (_) {}
+  }
+
+  Future<void> openUpdateDownload() async {
+    final upd = _availableUpdate;
+    if (upd == null) return;
+    hapticLight();
+    final uri = KodaGateway.safeExternalUri(upd.downloadUrl) ?? KodaGateway.safeExternalUri(upd.releaseUrl);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  // ==================== BLEND & JAM (SHARED LISTENING WITH FRIENDS) ====================
+  Future<KodaPlaylist> createBlendWithFriend(KodaFriendProfile fp) async {
+    hapticMedium();
+    final myPool = <KodaTrack>[..._likes.take(20), ...recentTracks.take(12)];
+    final friendPool = <KodaTrack>[...fp.recentLikes.take(20)];
+    for (final pl in fp.playlists.take(2)) {
+      friendPool.addAll(pl.tracks.take(8));
+    }
+
+    if (friendPool.length < 8 && fp.favoriteArtists.isNotEmpty) {
+      final seeds = fp.favoriteArtists.take(3).map((a) => a.name).toList();
+      final fetched = await api.fetchCollectionTracks(seeds);
+      friendPool.addAll(fetched);
+    }
+    if (myPool.length < 8 && _favoriteArtists.isNotEmpty) {
+      final seeds = _favoriteArtists.take(3).map((a) => a.name).toList();
+      final fetched = await api.fetchCollectionTracks(seeds);
+      myPool.addAll(fetched);
+    }
+
+    final blended = <KodaTrack>[];
+    final seen = <String>{};
+    final maxLen = max(myPool.length, friendPool.length);
+    for (int i = 0; i < maxLen && blended.length < 28; i++) {
+      if (i < myPool.length && seen.add(myPool[i].trackKey)) blended.add(myPool[i]);
+      if (i < friendPool.length && seen.add(friendPool[i].trackKey)) blended.add(friendPool[i]);
+    }
+    if (blended.isEmpty && _waveTracks.isNotEmpty) {
+      blended.addAll(_waveTracks.take(18));
+    }
+
+    final friendFirst = fp.friend.displayName.trim().split(' ').first;
+    final blendId = 'blend_${fp.friend.tgId}';
+    final cover = blended.isEmpty
+        ? ''
+        : blended.firstWhere((t) => t.cover.startsWith('http'), orElse: () => blended.first).cover;
+    final pl = KodaPlaylist(
+      id: blendId,
+      title: 'Blend · Вы и $friendFirst',
+      source: 'Blend',
+      cover: cover,
+      tracks: blended,
+      isPublic: true,
+    );
+    _playlists.removeWhere((p) => p.id == blendId);
+    _playlists.insert(0, pl);
+    notifyListeners();
+    await _persistLocalState();
+    if (_sessionToken.isNotEmpty) {
+      unawaited(api.savePlaylist(_sessionToken, pl));
+    }
+    showToast('Плейлист Blend создан (${blended.length} треков)');
+    return pl;
+  }
+
+  Future<({KodaJamRoom? room, String? error})> startJam({String? title}) async {
+    if (_sessionToken.isEmpty) {
+      return (room: null, error: 'Войдите в KODA ID для запуска Jam');
+    }
+    hapticMedium();
+    final cur = currentTrack;
+    final qSlice = _queue.isNotEmpty
+        ? _queue.skip((_queueIndex - 1).clamp(0, _queue.length)).take(20).toList()
+        : (cur != null ? [cur] : const <KodaTrack>[]);
+    final relIdx = cur != null ? qSlice.indexWhere((t) => t.trackKey == cur.trackKey).clamp(0, max(0, qSlice.length - 1)) : 0;
+    final res = await api.jamCreate(
+      _sessionToken,
+      title: title,
+      track: cur,
+      queue: qSlice,
+      queueIndex: relIdx,
+      positionSec: positionNotifier.value.inSeconds,
+      isPlaying: _isPlaying,
+    );
+    if (res.room != null) {
+      _activeJam = res.room;
+      _jamLastAppliedRev = res.room!.rev;
+      _startJamPolling();
+      notifyListeners();
+      showToast('Эфир Jam запущен · Код ${res.room!.code}');
+    }
+    return res;
+  }
+
+  Future<({KodaJamRoom? room, String? error})> joinJam({String? code, int? hostTgId}) async {
+    if (_sessionToken.isEmpty) {
+      return (room: null, error: 'Войдите в KODA ID для подключения к Jam');
+    }
+    hapticMedium();
+    final res = await api.jamJoin(_sessionToken, code: code, hostTgId: hostTgId);
+    if (res.room != null) {
+      _activeJam = res.room;
+      _jamLastAppliedRev = 0;
+      _startJamPolling();
+      await _applyRemoteJamState(res.room!);
+      notifyListeners();
+      showToast('Подключено к Jam · ${res.room!.hostName}');
+    }
+    return res;
+  }
+
+  Future<void> leaveJam() async {
+    final jam = _activeJam;
+    _jamPollTimer?.cancel();
+    _jamPollTimer = null;
+    _activeJam = null;
+    _jamLastAppliedRev = 0;
+    notifyListeners();
+    if (jam != null && _sessionToken.isNotEmpty) {
+      unawaited(api.jamLeave(_sessionToken, jam.code));
+      showToast('Вы вышли из Jam');
+    }
+  }
+
+  void _startJamPolling() {
+    _jamPollTimer?.cancel();
+    _jamPollTimer = Timer.periodic(const Duration(milliseconds: 2800), (_) {
+      unawaited(_pollJamOnce());
+    });
+  }
+
+  Future<void> _pushJamUpdate({int? positionOverrideSec}) async {
+    final jam = _activeJam;
+    if (jam == null || _sessionToken.isEmpty || _applyingRemoteJam) return;
+    final cur = currentTrack;
+    final start = (_queueIndex - 1).clamp(0, _queue.length);
+    final slice = _queue.skip(start).take(20).toList();
+    final relIdx = (_queueIndex - start).clamp(0, max(0, slice.length - 1));
+    final updated = await api.jamSync(
+      _sessionToken,
+      code: jam.code,
+      track: cur,
+      queue: slice,
+      queueIndex: relIdx,
+      positionSec: positionOverrideSec ?? positionNotifier.value.inSeconds,
+      isPlaying: _isPlaying,
+    );
+    if (updated != null && _activeJam?.code == jam.code) {
+      _activeJam = updated;
+      _jamLastAppliedRev = updated.rev;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _pollJamOnce() async {
+    final jam = _activeJam;
+    if (jam == null || _sessionToken.isEmpty) return;
+    final res = await api.jamState(_sessionToken, jam.code);
+    if (res.closed) {
+      _jamPollTimer?.cancel();
+      _jamPollTimer = null;
+      _activeJam = null;
+      notifyListeners();
+      showToast('Эфир Jam завершён');
+      return;
+    }
+    if (res.room != null && _activeJam?.code == jam.code) {
+      _activeJam = res.room;
+      if (res.room!.rev > _jamLastAppliedRev) {
+        await _applyRemoteJamState(res.room!);
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<void> _applyRemoteJamState(KodaJamRoom room) async {
+    _jamLastAppliedRev = room.rev;
+    final targetTrack = room.track ?? (room.queue.isNotEmpty ? room.queue[room.queueIndex.clamp(0, room.queue.length - 1)] : null);
+    if (targetTrack == null) return;
+    _applyingRemoteJam = true;
+    try {
+      final elapsedSinceUpdateSec = room.isPlaying
+          ? ((DateTime.now().millisecondsSinceEpoch - room.updatedAtMs) / 1000).round().clamp(0, 12)
+          : 0;
+      final targetPosSec = (room.positionSec + elapsedSinceUpdateSec).clamp(0, 86400);
+      final sameTrack = currentTrack != null && currentTrack!.trackKey == targetTrack.trackKey;
+
+      if (!sameTrack) {
+        final list = room.queue.isNotEmpty ? List<KodaTrack>.from(room.queue) : [targetTrack];
+        final idx = list.indexWhere((t) => t.trackKey == targetTrack.trackKey);
+        _queue = list;
+        _queueIndex = idx >= 0 ? idx : 0;
+        _playContext = 'Jam · ${room.hostName}';
+        await _startCurrentTrack(
+          autoPlay: room.isPlaying,
+          startAt: Duration(seconds: targetPosSec),
+        );
+      } else {
+        if ((positionNotifier.value.inSeconds - targetPosSec).abs() >= 3) {
+          positionNotifier.value = Duration(seconds: targetPosSec);
+          await audio.seek(Duration(seconds: targetPosSec));
+        }
+        if (room.isPlaying && !_isPlaying) {
+          await audio.play();
+        } else if (!room.isPlaying && _isPlaying) {
+          await audio.pause();
+        }
+      }
+    } finally {
+      _applyingRemoteJam = false;
+    }
+  }
+
   Future<void> logout() async {
     _cloudStateBackupTimer?.cancel();
+    _jamPollTimer?.cancel();
+    _jamPollTimer = null;
+    _activeJam = null;
     _sessionToken = '';
     _profile = null;
     _isAdmin = false;
+    _linkedGoogle = false;
+    _linkedTelegram = false;
+    _linkedGoogleEmail = '';
+    _remoteHandoff = null;
+    _dismissedHandoffTs = 0;
     _friends = [];
     _likes = [];
     _playlists = [];

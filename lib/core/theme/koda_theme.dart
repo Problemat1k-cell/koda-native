@@ -71,6 +71,8 @@ class KodaPalette extends ThemeExtension<KodaPalette> {
   final Color danger;
   final bool isLight;
 
+  Color get onLime => lime.computeLuminance() > 0.45 ? Colors.black : Colors.white;
+
   const KodaPalette({
     required this.bg,
     required this.surface,

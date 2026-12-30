@@ -91,6 +91,13 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
       _lastSystemActionAt = DateTime.now();
     }
     final store = widget.store;
+    if (action.startsWith('auth_linked:')) {
+      final tok = action.substring('auth_linked:'.length).trim();
+      if (tok.isNotEmpty) {
+        unawaited(store.loginWithSessionToken(tok, providerLabel: 'Google', linked: true));
+      }
+      return;
+    }
     if (action.startsWith('auth_token:')) {
       final tok = action.substring('auth_token:'.length).trim();
       if (tok.isNotEmpty) {
@@ -199,6 +206,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
 
       if (cameFromOutside) {
         _maybeAutoOpenPlayerFromIsland();
+        unawaited(widget.store.refreshHandoffOnResume());
       }
     }
   }

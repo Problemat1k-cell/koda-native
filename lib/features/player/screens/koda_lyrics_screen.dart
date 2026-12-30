@@ -12,6 +12,7 @@ import '../../../core/ui/koda_marquee.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
+import '../widgets/koda_quote_card_sheet.dart';
 import '../widgets/koda_track_sheets.dart';
 
 /// KODA v5.2 Cinematic Lyrics Screen (built around user's reference video):
@@ -45,6 +46,11 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
   bool _userScrolled = false;
   bool _chromeVisible = true;
   bool _showTimingBar = false;
+  bool _quoteMode = false;
+  final Set<int> _selectedQuoteIndices = {};
+  bool _showTranslation = false;
+  bool _translating = false;
+  List<String> _translatedLines = const [];
   Timer? _resumeAutoTimer;
   Timer? _autoHideTimer;
   double? _dragFrac;
@@ -116,10 +122,10 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
       if (!_chromeVisible && mounted) setState(() => _chromeVisible = true);
       return;
     }
-    if (!widget.store.isPlaying || _showTimingBar || _result.lines.isEmpty) return;
+    if (!widget.store.isPlaying || _showTimingBar || _quoteMode || _result.lines.isEmpty) return;
     _autoHideTimer = Timer(const Duration(milliseconds: 3600), () {
       if (!mounted) return;
-      if (widget.store.isPlaying && widget.store.settings.lyricAutoHide && !_showTimingBar) {
+      if (widget.store.isPlaying && widget.store.settings.lyricAutoHide && !_showTimingBar && !_quoteMode) {
         setState(() => _chromeVisible = false);
       }
     });
@@ -158,6 +164,11 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
         _lastActiveIdx = -1;
         _userScrolled = false;
         _chromeVisible = true;
+        _quoteMode = false;
+        _selectedQuoteIndices.clear();
+        _showTranslation = false;
+        _translating = false;
+        _translatedLines = const [];
       });
     }
     final actualDurSec = widget.store.durationNotifier.value.inSeconds > 20
@@ -254,6 +265,79 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
       };
 
   /// Quick live lyrics customization bottom sheet right from the Lyrics header (`Aa`)!
+  Future<void> _toggleTranslation() async {
+    final track = widget.store.currentTrack;
+    if (track == null || _result.lines.isEmpty || _translating) return;
+    widget.store.hapticSelection();
+    if (_showTranslation) {
+      setState(() => _showTranslation = false);
+      return;
+    }
+    if (_translatedLines.length == _result.lines.length) {
+      setState(() => _showTranslation = true);
+      return;
+    }
+    setState(() => _translating = true);
+    final texts = _result.lines.map((l) => l.text).toList();
+    final res = await widget.store.api.translateLyricsToRu(track.trackKey, texts);
+    if (!mounted) return;
+    if (res != null && res.isNotEmpty) {
+      setState(() {
+        _translatedLines = res;
+        _showTranslation = true;
+        _translating = false;
+      });
+    } else {
+      setState(() => _translating = false);
+      widget.store.showToast('Не удалось перевести текст');
+    }
+  }
+
+  void _toggleQuoteMode() {
+    if (_result.lines.isEmpty) return;
+    widget.store.hapticSelection();
+    setState(() {
+      _quoteMode = !_quoteMode;
+      _selectedQuoteIndices.clear();
+      if (_quoteMode) {
+        _chromeVisible = true;
+        _autoHideTimer?.cancel();
+      } else {
+        _scheduleAutoHide();
+      }
+    });
+  }
+
+  void _openQuoteCardBuilder(KodaTrack track, Color tint) {
+    if (_selectedQuoteIndices.isEmpty) return;
+    final sorted = _selectedQuoteIndices.toList()..sort();
+    final chosenLines = sorted.map((i) => _result.lines[i].text).toList();
+    final chosenTr = _showTranslation
+        ? sorted.map((i) => i < _translatedLines.length ? _translatedLines[i] : '').toList()
+        : const <String>[];
+    _autoHideTimer?.cancel();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => KodaQuoteCardSheet(
+        store: widget.store,
+        track: track,
+        lines: chosenLines,
+        translatedLines: chosenTr,
+        accentTint: tint,
+      ),
+    ).whenComplete(() {
+      if (mounted) {
+        setState(() {
+          _quoteMode = false;
+          _selectedQuoteIndices.clear();
+        });
+        _scheduleAutoHide();
+      }
+    });
+  }
+
   void _openLyricsStyleSheet() {
     widget.store.hapticLight();
     _autoHideTimer?.cancel();
@@ -749,31 +833,77 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                                             final isAct = !_result.synced || idx == activeIdx;
                                             final isPast = _result.synced && idx < activeIdx;
                                             final dist = activeIdx < 0 ? idx + 1 : (idx - activeIdx).abs();
+                                            final isQuoteSel = _quoteMode && _selectedQuoteIndices.contains(idx);
+                                            final trLine = (_showTranslation && idx < _translatedLines.length)
+                                                ? _translatedLines[idx].trim()
+                                                : '';
                                             return GestureDetector(
                                               key: _lineKeys[idx],
                                               behavior: HitTestBehavior.opaque,
-                                              onTap: _result.synced
+                                              onTap: _quoteMode
                                                   ? () {
                                                       widget.store.hapticSelection();
-                                                      setState(() => _userScrolled = false);
-                                                      final seekMs = (line.time.inMilliseconds - offMs).clamp(0, 3600000);
-                                                      widget.store.seekTo(Duration(milliseconds: seekMs));
-                                                      if (!widget.store.isPlaying) widget.store.togglePlayPause();
-                                                      _scheduleAutoHide();
+                                                      setState(() {
+                                                        if (_selectedQuoteIndices.contains(idx)) {
+                                                          _selectedQuoteIndices.remove(idx);
+                                                        } else if (_selectedQuoteIndices.length < 4) {
+                                                          _selectedQuoteIndices.add(idx);
+                                                        } else {
+                                                          widget.store.showToast('Максимум 4 строки на карточке');
+                                                        }
+                                                      });
                                                     }
-                                                  : () => _revealChrome(),
-                                              child: Padding(
-                                                padding: const EdgeInsets.symmetric(vertical: 13),
+                                                  : (_result.synced
+                                                      ? () {
+                                                          widget.store.hapticSelection();
+                                                          setState(() => _userScrolled = false);
+                                                          final seekMs = (line.time.inMilliseconds - offMs).clamp(0, 3600000);
+                                                          widget.store.seekTo(Duration(milliseconds: seekMs));
+                                                          if (!widget.store.isPlaying) widget.store.togglePlayPause();
+                                                          _scheduleAutoHide();
+                                                        }
+                                                      : () => _revealChrome()),
+                                              child: AnimatedContainer(
+                                                duration: const Duration(milliseconds: 180),
+                                                margin: _quoteMode ? const EdgeInsets.symmetric(vertical: 4) : EdgeInsets.zero,
+                                                padding: _quoteMode
+                                                    ? const EdgeInsets.symmetric(horizontal: 14, vertical: 10)
+                                                    : const EdgeInsets.symmetric(vertical: 13),
+                                                decoration: _quoteMode
+                                                    ? BoxDecoration(
+                                                        color: isQuoteSel
+                                                            ? lyricAccent.withValues(alpha: 0.22)
+                                                            : Colors.white.withValues(alpha: 0.05),
+                                                        borderRadius: BorderRadius.circular(14),
+                                                        border: Border.all(
+                                                          color: isQuoteSel ? lyricAccent : Colors.white.withValues(alpha: 0.10),
+                                                          width: isQuoteSel ? 1.4 : 0.8,
+                                                        ),
+                                                      )
+                                                    : null,
                                                 child: AnimatedScale(
-                                                  scale: isAct ? 1.0 : 0.965,
+                                                  scale: (isAct || _quoteMode) ? 1.0 : 0.965,
                                                   alignment: centered ? Alignment.center : Alignment.centerLeft,
                                                   duration: const Duration(milliseconds: 240),
                                                   curve: Curves.easeOutCubic,
                                                   child: Column(
                                                     crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
                                                     children: [
-                                                      _buildLyricLineWidget(line, pos, isAct, isPast, dist, s, fontSize),
-                                                      if (isAct && inInstrumentalBreak) ...[
+                                                      _buildLyricLineWidget(line, pos, _quoteMode ? true : isAct, isPast, _quoteMode ? 0 : dist, s, fontSize),
+                                                      if (trLine.isNotEmpty && trLine.toLowerCase() != line.text.trim().toLowerCase())
+                                                        Padding(
+                                                          padding: const EdgeInsets.only(top: 5),
+                                                          child: Text(
+                                                            trLine,
+                                                            textAlign: centered ? TextAlign.center : TextAlign.left,
+                                                            style: KodaType.body(
+                                                              Colors.white.withValues(alpha: (isAct || _quoteMode) ? 0.76 : 0.40),
+                                                              size: (fontSize * 0.62).clamp(12.5, 17.5),
+                                                              weight: FontWeight.w500,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (!_quoteMode && isAct && inInstrumentalBreak) ...[
                                                         const SizedBox(height: 16),
                                                         _buildIntroDots(centered),
                                                       ],
@@ -905,6 +1035,46 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                                 ),
                                 const SizedBox(width: 6),
                               ],
+                              if (_result.lines.isNotEmpty) ...[
+                                KodaTapScale(
+                                  scale: 0.88,
+                                  onTap: _translating ? null : _toggleTranslation,
+                                  child: Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: _showTranslation
+                                          ? lyricAccent.withValues(alpha: 0.24)
+                                          : Colors.white.withValues(alpha: 0.10),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Center(
+                                      child: _translating
+                                          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
+                                          : KodaVectorIcon(KodaIcon.globe, size: 16.5, color: _showTranslation ? lyricAccent : Colors.white),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                KodaTapScale(
+                                  scale: 0.88,
+                                  onTap: _toggleQuoteMode,
+                                  child: Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: _quoteMode
+                                          ? lyricAccent.withValues(alpha: 0.24)
+                                          : Colors.white.withValues(alpha: 0.10),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Center(
+                                      child: KodaVectorIcon(KodaIcon.share, size: 16, color: _quoteMode ? lyricAccent : Colors.white),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
                               KodaTapScale(
                                 scale: 0.88,
                                 onTap: _openLyricsStyleSheet,
@@ -969,6 +1139,64 @@ class _KodaLyricsScreenState extends State<KodaLyricsScreen> with TickerProvider
                   ),
                 ),
               ),
+
+              // Quote selection floating CTA bar
+              if (_quoteMode)
+                Positioned(
+                  bottom: bottomPad + 136,
+                  left: 20,
+                  right: 20,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF14161D).withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _selectedQuoteIndices.isEmpty
+                                ? 'Выберите от 1 до 4 строк'
+                                : 'Выбрано строк: ${_selectedQuoteIndices.length} / 4',
+                            style: KodaType.caption(Colors.white, size: 13, weight: FontWeight.w600),
+                          ),
+                        ),
+                        KodaTapScale(
+                          scale: 0.94,
+                          onTap: _toggleQuoteMode,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            child: Text('Отмена', style: KodaType.caption(Colors.white60, size: 12.5)),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        KodaTapScale(
+                          scale: 0.94,
+                          onTap: _selectedQuoteIndices.isEmpty ? null : () => _openQuoteCardBuilder(track, tint),
+                          child: Container(
+                            height: 34,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _selectedQuoteIndices.isEmpty ? Colors.white24 : Colors.white,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'Карточка',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: _selectedQuoteIndices.isEmpty ? Colors.white54 : Colors.black,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
 
               // Return-to-active-line button when manually scrolled
               if (_userScrolled && _result.synced && _lastActiveIdx >= 0)

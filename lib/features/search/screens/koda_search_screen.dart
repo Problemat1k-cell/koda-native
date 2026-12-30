@@ -11,6 +11,7 @@ import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
 import '../../player/widgets/koda_track_sheets.dart';
+import '../widgets/koda_recognize_sheet.dart';
 
 class KodaSearchScreen extends StatefulWidget {
   final KodaStore store;
@@ -380,7 +381,31 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
+                KodaTapScale(
+                  scale: 0.90,
+                  onTap: () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => KodaRecognizeSheet(store: widget.store),
+                    );
+                  },
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: p.surface2.withValues(alpha: p.isLight ? 0.92 : 0.72),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: KodaVectorIcon(KodaIcon.mic, size: 20, color: p.lime),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 KodaTapScale(
                   scale: 0.90,
                   onTap: _openProviderSheet,

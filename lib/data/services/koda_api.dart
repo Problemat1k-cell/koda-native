@@ -7,11 +7,31 @@ import 'koda_gateway.dart';
 import 'koda_soundcloud_client.dart';
 import 'koda_youtube_client.dart';
 
+class KodaAppUpdate {
+  final String version;
+  final String tag;
+  final String notes;
+  final String downloadUrl;
+  final String releaseUrl;
+
+  const KodaAppUpdate({
+    required this.version,
+    required this.tag,
+    required this.notes,
+    required this.downloadUrl,
+    required this.releaseUrl,
+  });
+}
+
 typedef KodaCloudLibraryData = ({
   bool isAdmin,
+  bool linkedGoogle,
+  bool linkedTelegram,
+  String linkedGoogleEmail,
   KodaUserProfile? profile,
   KodaSettings? settings,
   Map<String, dynamic>? cloudState,
+  KodaHandoffSnapshot? handoff,
   KodaArtistVerification artistVerification,
   List<KodaArtistRelease> myReleases,
   List<KodaArtistRelease> approvedReleases,
@@ -31,6 +51,7 @@ class KodaApiClient {
   static final Map<String, String> _coverCache = {};
   static final Map<String, Future<String?>> _coverInFlight = {};
   static final Map<String, KodaLyricsResult> _lyricsCache = {};
+  static final Map<String, List<String>> _lyricsTranslationCache = {};
 
   static void seedCoverCache(Map<String, String> map) => _coverCache.addAll(map);
   static Map<String, String> exportCoverCache() => Map<String, String>.from(_coverCache);
@@ -45,6 +66,7 @@ class KodaApiClient {
     final h = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
+      KodaGateway.clientHeaderName: KodaGateway.clientHeaderValue,
     };
     if (sessionToken != null && sessionToken.isNotEmpty) {
       h['X-Telegram-Init-Data'] = 'koda_sess:$sessionToken';
@@ -52,9 +74,79 @@ class KodaApiClient {
     return h;
   }
 
+  /// Compares two semantic versions (e.g. "5.9.3" vs "v5.10.0").
+  /// Returns > 0 if `a > b`, 0 if equal, < 0 if `a < b`.
+  static int compareSemver(String a, String b) {
+    List<int> parse(String s) {
+      final clean = s.trim().toLowerCase().replaceFirst(RegExp(r'^v'), '').split('+').first.split('-').first;
+      return clean.split('.').map((p) => int.tryParse(p) ?? 0).toList();
+    }
+    final pa = parse(a);
+    final pb = parse(b);
+    final len = pa.length > pb.length ? pa.length : pb.length;
+    for (int i = 0; i < len; i++) {
+      final va = i < pa.length ? pa[i] : 0;
+      final vb = i < pb.length ? pb[i] : 0;
+      if (va != vb) return va.compareTo(vb);
+    }
+    return 0;
+  }
+
+  /// Checks GitHub Releases for a newer KODA Native version and selects the right platform binary.
+  Future<KodaAppUpdate?> checkAppUpdate(String currentVersion) async {
+    try {
+      final resp = await _http
+          .get(
+            Uri.parse('https://api.github.com/repos/Problemat1k-cell/koda-native/releases/latest'),
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'KODA-Music-Native',
+            },
+          )
+          .timeout(const Duration(seconds: 7));
+      if (resp.statusCode != 200) return null;
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (d is! Map) return null;
+      final tag = (d['tag_name'] ?? '').toString().trim();
+      if (tag.isEmpty) return null;
+      final ver = tag.replaceFirst(RegExp(r'^[vV]'), '');
+      if (compareSemver(ver, currentVersion) <= 0) return null;
+
+      final htmlUrl = (d['html_url'] ?? 'https://github.com/Problemat1k-cell/koda-native/releases/latest').toString();
+      String assetUrl = htmlUrl;
+      if (d['assets'] is List) {
+        final ext = Platform.isIOS ? '.ipa' : (Platform.isAndroid ? '.apk' : (Platform.isWindows ? '.zip' : ''));
+        if (ext.isNotEmpty) {
+          for (final raw in d['assets'] as List) {
+            if (raw is! Map) continue;
+            final name = (raw['name'] ?? '').toString().toLowerCase();
+            final dl = (raw['browser_download_url'] ?? '').toString();
+            if (name.endsWith(ext) && dl.startsWith('https://')) {
+              assetUrl = dl;
+              break;
+            }
+          }
+        }
+      }
+      final rawNotes = (d['body'] ?? '').toString().trim();
+      final shortNotes = rawNotes.length > 260 ? '${rawNotes.substring(0, 257)}...' : rawNotes;
+      return KodaAppUpdate(
+        version: ver,
+        tag: tag,
+        notes: shortNotes,
+        downloadUrl: assetUrl,
+        releaseUrl: htmlUrl,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> pingWorker() async {
     try {
-      await _http.get(Uri.parse('$baseUrl/api/stream?ping=1')).timeout(const Duration(seconds: 5));
+      await _http
+          .get(Uri.parse('$baseUrl/api/stream?ping=1'), headers: KodaGateway.clientHeaders)
+          .timeout(const Duration(seconds: 5));
     } catch (_) {}
   }
 
@@ -64,7 +156,9 @@ class KodaApiClient {
     final gw = KodaGateway.configuredGateway;
     if (gw == null) return;
     try {
-      final r = await _http.get(Uri.parse('$gw/koda-health')).timeout(const Duration(milliseconds: 2400));
+      final r = await _http
+          .get(Uri.parse('$gw/koda-health'), headers: KodaGateway.clientHeaders)
+          .timeout(const Duration(milliseconds: 2400));
       if (r.statusCode == 200 && r.body.contains('KODA OK')) {
         KodaGateway.setBootFallbackDirect(false);
       } else if (r.statusCode == 404) {
@@ -81,7 +175,9 @@ class KodaApiClient {
     final gw = KodaGateway.configuredGateway;
     final target = KodaGateway.healthUrl;
     try {
-      final r = await _http.get(Uri.parse(target)).timeout(const Duration(seconds: 6));
+      final r = await _http
+          .get(Uri.parse(target), headers: KodaGateway.clientHeaders)
+          .timeout(const Duration(seconds: 6));
       sw.stop();
       if (gw != null) {
         if (r.statusCode == 200 && r.body.contains('KODA OK')) {
@@ -720,7 +816,10 @@ class KodaApiClient {
     for (final base in bases) {
       try {
         final resp = await _http
-            .get(Uri.parse('$base/search?term=$qEnc&entity=song&limit=$limit&country=$country'))
+            .get(
+              Uri.parse('$base/search?term=$qEnc&entity=song&limit=$limit&country=$country'),
+              headers: base == 'https://itunes.apple.com' ? null : KodaGateway.clientHeaders,
+            )
             .timeout(const Duration(seconds: 6));
         if (resp.statusCode != 200) continue;
         final d = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -759,7 +858,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(query.trim());
       final resp = await _http
-          .get(Uri.parse('${KodaGateway.deezerApiBase}/search?q=$qEnc&limit=$limit'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search?q=$qEnc&limit=$limit'), headers: KodaGateway.clientHeaders)
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return [];
       final d = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -799,7 +898,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(artistName.trim());
       final aResp = await _http
-          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/artist?q=$qEnc&limit=1'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/artist?q=$qEnc&limit=1'), headers: KodaGateway.clientHeaders)
           .timeout(const Duration(seconds: 5));
       if (aResp.statusCode != 200) return const [];
       final ad = jsonDecode(utf8.decode(aResp.bodyBytes));
@@ -808,7 +907,7 @@ class KodaApiClient {
       if (dzId == null || dzId.isEmpty) return const [];
 
       final rResp = await _http
-          .get(Uri.parse('${KodaGateway.deezerApiBase}/artist/$dzId/related?limit=4'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/artist/$dzId/related?limit=4'), headers: KodaGateway.clientHeaders)
           .timeout(const Duration(seconds: 5));
       if (rResp.statusCode != 200) return const [];
       final rd = jsonDecode(utf8.decode(rResp.bodyBytes));
@@ -818,7 +917,9 @@ class KodaApiClient {
 
       final topLists = await Future.wait(relIds.map((rid) async {
         try {
-          final tr = await _http.get(Uri.parse('${KodaGateway.deezerApiBase}/artist/$rid/top?limit=4')).timeout(const Duration(seconds: 5));
+          final tr = await _http
+              .get(Uri.parse('${KodaGateway.deezerApiBase}/artist/$rid/top?limit=4'), headers: KodaGateway.clientHeaders)
+              .timeout(const Duration(seconds: 5));
           if (tr.statusCode != 200) return const <KodaTrack>[];
           final td = jsonDecode(utf8.decode(tr.bodyBytes));
           if (td is! Map || td['data'] is! List) return const <KodaTrack>[];
@@ -916,7 +1017,9 @@ class KodaApiClient {
     ];
     for (final url in rssUrls) {
       try {
-        final resp = await _http.get(Uri.parse(url)).timeout(const Duration(seconds: 7));
+        final resp = await _http
+            .get(Uri.parse(url), headers: url.startsWith('https://itunes.apple.com') ? null : KodaGateway.clientHeaders)
+            .timeout(const Duration(seconds: 7));
         if (resp.statusCode != 200) continue;
         final d = jsonDecode(utf8.decode(resp.bodyBytes));
         final feed = d is Map ? d['feed'] : null;
@@ -1047,7 +1150,7 @@ class KodaApiClient {
   Future<({List<KodaTrack> tracks, List<KodaArtist> artists, List<KodaAlbum> albums})> _fetchLiveDeezerGlobalChart() async {
     try {
       final resp = await _http
-          .get(Uri.parse('${KodaGateway.deezerApiBase}/chart/0?limit=25'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/chart/0?limit=25'), headers: KodaGateway.clientHeaders)
           .timeout(const Duration(seconds: 7));
       if (resp.statusCode != 200) {
         return (tracks: const <KodaTrack>[], artists: const <KodaArtist>[], albums: const <KodaAlbum>[]);
@@ -1308,8 +1411,9 @@ class KodaApiClient {
 
   // ==================== DURATION-MATCHED SYNCED & ENHANCED LRC LYRICS (CACHED) ====================
   static const Map<String, String> _lrcHeaders = {
-    'User-Agent': 'KODA-Music/5.8.2 (https://github.com/Problemat1k-cell/koda-native)',
+    'User-Agent': 'KODA-Music/5.9.3 (https://github.com/Problemat1k-cell/koda-native)',
     'Accept': 'application/json',
+    KodaGateway.clientHeaderName: KodaGateway.clientHeaderValue,
   };
 
   KodaLyricsResult? parseLrcPayload(Map item) {
@@ -1678,6 +1782,63 @@ class KodaApiClient {
 
   String get googleAuthUrl => '$baseUrl/api/auth/google?platform=native';
 
+  String googleLinkUrl(String linkToken) =>
+      '$baseUrl/api/auth/google?platform=native&link_token=${Uri.encodeQueryComponent(linkToken)}';
+
+  Future<({bool ok, String? linkToken, String? error})> createAccountLinkToken(String sessionToken) async {
+    if (sessionToken.isEmpty) return (ok: false, linkToken: null, error: 'Необходим вход в аккаунт');
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: sessionToken),
+            body: jsonEncode({'action': 'create_link_token', 'payload': {}}),
+          )
+          .timeout(const Duration(seconds: 12));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['link_token'] != null) {
+        return (ok: true, linkToken: d['link_token'].toString(), error: null);
+      }
+      return (ok: false, linkToken: null, error: (d is Map && d['error'] != null) ? d['error'].toString() : 'Ошибка сервера');
+    } catch (_) {
+      return (ok: false, linkToken: null, error: 'Нет связи с сервером');
+    }
+  }
+
+  Future<({bool ok, String? token, KodaUserProfile? user, String? error})> linkTelegramCode(
+    String sessionToken,
+    String rawCode,
+  ) async {
+    final code = rawCode.replaceAll(RegExp(r'\D+'), '').trim();
+    if (code.length != 6) return (ok: false, token: null, user: null, error: 'Введите ровно 6 цифр из бота');
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: sessionToken),
+            body: jsonEncode({'action': 'link_telegram_code', 'payload': {'code': code}}),
+          )
+          .timeout(const Duration(seconds: 16));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['session_token'] != null) {
+        return (
+          ok: true,
+          token: d['session_token'].toString(),
+          user: d['user'] is Map ? KodaUserProfile.fromJson(Map<String, dynamic>.from(d['user'] as Map)) : null,
+          error: null,
+        );
+      }
+      return (
+        ok: false,
+        token: null,
+        user: null,
+        error: (d is Map && d['error'] != null) ? d['error'].toString() : 'Неверный или истёкший код',
+      );
+    } catch (_) {
+      return (ok: false, token: null, user: null, error: 'Нет связи с сервером');
+    }
+  }
+
   Future<KodaCloudLibraryData?> fetchLibrary(String sessionToken) async {
     if (sessionToken.isEmpty) return null;
     try {
@@ -1691,6 +1852,7 @@ class KodaApiClient {
       KodaUserProfile? prof;
       KodaSettings? sets;
       Map<String, dynamic>? cloudState;
+      KodaHandoffSnapshot? handoff;
       if (data['profile'] is Map) {
         final pm = Map<String, dynamic>.from(data['profile'] as Map);
         prof = KodaUserProfile.fromJson(pm);
@@ -1698,6 +1860,9 @@ class KodaApiClient {
           final tp = Map<String, dynamic>.from(pm['taste_profile'] as Map);
           if (tp['koda_cloud_state'] is Map) {
             cloudState = Map<String, dynamic>.from(tp['koda_cloud_state'] as Map);
+          }
+          if (tp['handoff'] is Map) {
+            handoff = KodaHandoffSnapshot.fromJson(Map<String, dynamic>.from(tp['handoff'] as Map));
           }
         }
         if (pm['settings'] is Map) {
@@ -1752,11 +1917,25 @@ class KodaApiClient {
           ? (data['approved_releases'] as List).whereType<Map>().map((m) => KodaArtistRelease.fromJson(Map<String, dynamic>.from(m))).toList()
           : const <KodaArtistRelease>[];
 
+      final linkedMap = data['linked_accounts'] is Map
+          ? Map<String, dynamic>.from(data['linked_accounts'] as Map)
+          : const <String, dynamic>{};
+      final profId = prof?.id ?? 0;
+      final linkedGoogle = linkedMap['google'] == true || profId >= 900000000000;
+      final linkedTelegram = linkedMap.containsKey('telegram')
+          ? linkedMap['telegram'] == true
+          : (profId > 0 && profId < 900000000000);
+      final linkedGoogleEmail = (linkedMap['google_email'] ?? '').toString();
+
       return (
         isAdmin: data['is_admin'] == true,
+        linkedGoogle: linkedGoogle,
+        linkedTelegram: linkedTelegram,
+        linkedGoogleEmail: linkedGoogleEmail,
         profile: prof,
         settings: sets,
         cloudState: cloudState,
+        handoff: handoff,
         artistVerification: av,
         myReleases: myRels,
         approvedReleases: appRels,
@@ -1799,11 +1978,17 @@ class KodaApiClient {
   Future<bool> saveFavoriteArtists(String token, List<KodaArtist> arts) =>
       _postLib(token, 'save_favorite_artists', {'artists': arts.map((a) => a.toJson()).toList()});
   Future<bool> saveProfile(String token, KodaUserProfile p) => _postLib(token, 'save_profile', p.toJson());
-  Future<bool> saveSettings(String token, KodaSettings s, {Map<String, dynamic>? cloudState}) {
+  Future<bool> saveSettings(
+    String token,
+    KodaSettings s, {
+    Map<String, dynamic>? cloudState,
+    Map<String, dynamic>? handoff,
+  }) {
     final payload = <String, dynamic>{'settings': s.toJson()};
-    if (cloudState != null) {
-      payload['taste_profile'] = {'koda_cloud_state': cloudState};
-    }
+    final tp = <String, dynamic>{};
+    if (cloudState != null) tp['koda_cloud_state'] = cloudState;
+    if (handoff != null) tp['handoff'] = handoff;
+    if (tp.isNotEmpty) payload['taste_profile'] = tp;
     return _postLib(token, 'save_settings', payload);
   }
   Future<void> updateNowPlaying(String token, KodaTrack? track, {required bool isPlaying}) => _postLib(
@@ -1919,6 +2104,225 @@ class KodaApiClient {
   }
 
   Future<void> deleteMyArtistTrack(String token, String id) => _postLib(token, 'delete_my_artist_track', {'track_id': id});
+
+  /// Translates lyric lines to Russian via KODA backend (Zero-VPN in RF!) with in-memory cache.
+  Future<List<String>?> translateLyricsToRu(String trackKey, List<String> lines, {String? sessionToken}) async {
+    if (lines.isEmpty) return const [];
+    final cached = _lyricsTranslationCache[trackKey];
+    if (cached != null && cached.length == lines.length) return cached;
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: sessionToken),
+            body: jsonEncode({
+              'action': 'translate_lyrics',
+              'payload': {'lines': lines.take(140).toList()},
+            }),
+          )
+          .timeout(const Duration(seconds: 18));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['translations'] is List) {
+          final tr = (d['translations'] as List).map((e) => (e ?? '').toString()).toList();
+          if (tr.isNotEmpty) {
+            _lyricsTranslationCache[trackKey] = tr;
+            return tr;
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Sends a short recorded base64 AAC audio snippet to KODA backend -> AudD recognition.
+  Future<({bool found, String? title, String? artist, String? cover, String? error})> recognizeAudioBase64(
+    String audioBase64, {
+    String? sessionToken,
+  }) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: sessionToken),
+            body: jsonEncode({
+              'action': 'recognize_audio',
+              'payload': {'audio_base64': audioBase64},
+            }),
+          )
+          .timeout(const Duration(seconds: 22));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map) {
+        if (d['found'] == true && d['track'] is Map) {
+          final tm = Map<String, dynamic>.from(d['track'] as Map);
+          return (
+            found: true,
+            title: (tm['title'] ?? '').toString(),
+            artist: (tm['artist'] ?? '').toString(),
+            cover: (tm['cover'] ?? '').toString(),
+            error: null,
+          );
+        }
+        return (found: false, title: null, artist: null, cover: null, error: d['error']?.toString());
+      }
+      return (found: false, title: null, artist: null, cover: null, error: 'Ошибка сервера распознавания');
+    } catch (_) {
+      return (found: false, title: null, artist: null, cover: null, error: 'Нет связи с сервером');
+    }
+  }
+
+  /// Searches LRCLIB by lyric snippet (fallback for humming / lyric recognition when mic is unavailable).
+  Future<List<({String title, String artist})>> searchByLyricSnippet(String snippet) async {
+    final q = snippet.trim();
+    if (q.length < 3) return const [];
+    try {
+      final resp = await _http
+          .get(
+            Uri.parse('${KodaGateway.lrclibBase}/api/search?q=${Uri.encodeQueryComponent(q)}'),
+            headers: _lrcHeaders,
+          )
+          .timeout(const Duration(seconds: 7));
+      if (resp.statusCode != 200) return const [];
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (d is! List) return const [];
+      final out = <({String title, String artist})>[];
+      final seen = <String>{};
+      for (final item in d) {
+        if (item is! Map) continue;
+        final t = (item['trackName'] ?? '').toString().trim();
+        final a = (item['artistName'] ?? '').toString().trim();
+        if (t.isNotEmpty && a.isNotEmpty && seen.add('${a.toLowerCase()}::${t.toLowerCase()}')) {
+          out.add((title: t, artist: a));
+          if (out.length >= 6) break;
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // ==================== JAM (REAL-TIME SHARED LISTENING ROOMS) ====================
+  Future<({KodaJamRoom? room, String? error})> jamCreate(
+    String token, {
+    String? title,
+    KodaTrack? track,
+    List<KodaTrack> queue = const [],
+    int queueIndex = 0,
+    int positionSec = 0,
+    bool isPlaying = false,
+  }) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'jam_create',
+              'payload': {
+                if (title != null) 'title': title,
+                if (track != null) 'track': track.toJson(),
+                'queue': queue.take(20).map((t) => t.toJson()).toList(),
+                'queue_index': queueIndex,
+                'position_sec': positionSec,
+                'is_playing': isPlaying,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['room'] is Map) {
+        return (room: KodaJamRoom.fromJson(Map<String, dynamic>.from(d['room'] as Map)), error: null);
+      }
+      return (room: null, error: (d is Map && d['error'] != null) ? d['error'].toString() : 'Не удалось создать Jam');
+    } catch (_) {
+      return (room: null, error: 'Нет связи с сервером');
+    }
+  }
+
+  Future<({KodaJamRoom? room, String? error})> jamJoin(String token, {String? code, int? hostTgId}) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'jam_join',
+              'payload': {
+                if (code != null && code.isNotEmpty) 'code': code.trim().toUpperCase(),
+                if (hostTgId != null && hostTgId > 0) 'host_tg_id': hostTgId,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['room'] is Map) {
+        return (room: KodaJamRoom.fromJson(Map<String, dynamic>.from(d['room'] as Map)), error: null);
+      }
+      return (room: null, error: (d is Map && d['error'] != null) ? d['error'].toString() : 'Комната Jam не найдена');
+    } catch (_) {
+      return (room: null, error: 'Нет связи с сервером');
+    }
+  }
+
+  Future<KodaJamRoom?> jamSync(
+    String token, {
+    required String code,
+    KodaTrack? track,
+    List<KodaTrack>? queue,
+    int? queueIndex,
+    int? positionSec,
+    bool? isPlaying,
+  }) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'jam_sync',
+              'payload': {
+                'code': code,
+                if (track != null) 'track': track.toJson(),
+                if (queue != null) 'queue': queue.take(20).map((t) => t.toJson()).toList(),
+                if (queueIndex != null) 'queue_index': queueIndex,
+                if (positionSec != null) 'position_sec': positionSec,
+                if (isPlaying != null) 'is_playing': isPlaying,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['room'] is Map) {
+          return KodaJamRoom.fromJson(Map<String, dynamic>.from(d['room'] as Map));
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<({KodaJamRoom? room, bool closed})> jamState(String token, String code) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'jam_state', 'payload': {'code': code}}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 404) return (room: null, closed: true);
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['room'] is Map) {
+          return (room: KodaJamRoom.fromJson(Map<String, dynamic>.from(d['room'] as Map)), closed: false);
+        }
+      }
+    } catch (_) {}
+    return (room: null, closed: false);
+  }
+
+  Future<void> jamLeave(String token, String code) => _postLib(token, 'jam_leave', {'code': code});
 
   Future<Map<String, dynamic>?> fetchAdminDashboard(String token) async {
     if (token.isEmpty) return null;
@@ -2223,7 +2627,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(clean);
       final r = await _http
-          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/artist?q=$qEnc&limit=4'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/artist?q=$qEnc&limit=4'), headers: KodaGateway.clientHeaders)
           .timeout(const Duration(seconds: 5));
       if (r.statusCode == 200) {
         final d = jsonDecode(utf8.decode(r.bodyBytes));
@@ -2268,7 +2672,7 @@ class KodaApiClient {
     try {
       final qEnc = Uri.encodeQueryComponent(clean);
       final r = await _http
-          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/playlist?q=$qEnc&limit=$limit'))
+          .get(Uri.parse('${KodaGateway.deezerApiBase}/search/playlist?q=$qEnc&limit=$limit'), headers: KodaGateway.clientHeaders)
           .timeout(const Duration(seconds: 6));
       if (r.statusCode != 200) return const [];
       final d = jsonDecode(utf8.decode(r.bodyBytes));
@@ -2308,7 +2712,7 @@ class KodaApiClient {
     if (pl.provider == 'deezer') {
       try {
         final r = await _http
-            .get(Uri.parse('${KodaGateway.deezerApiBase}/playlist/${pl.id}/tracks?limit=40'))
+            .get(Uri.parse('${KodaGateway.deezerApiBase}/playlist/${pl.id}/tracks?limit=40'), headers: KodaGateway.clientHeaders)
             .timeout(const Duration(seconds: 7));
         if (r.statusCode == 200) {
           final d = jsonDecode(utf8.decode(r.bodyBytes));
