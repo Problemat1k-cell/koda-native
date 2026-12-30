@@ -965,7 +965,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covA,
                     artistAvatarUrl: store.cachedArtistPic(primaryArt) ?? '',
                     tint: p.lime,
-                    dotMatrix: s.dotMatrixMixes,
+                    dotMatrix: store.settings.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(mode: KodaWaveMode.favorites, novelty: 0.14),
                       relaunch: true,
@@ -978,7 +978,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covB,
                     artistAvatarUrl: store.cachedArtistPic(secondArt) ?? '',
                     tint: const Color(0xFF7B9BFF),
-                    dotMatrix: s.dotMatrixMixes,
+                    dotMatrix: store.settings.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(mode: KodaWaveMode.discovery, novelty: 0.82),
                       relaunch: true,
@@ -991,7 +991,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covC,
                     artistAvatarUrl: '',
                     tint: const Color(0xFFA78BFA),
-                    dotMatrix: s.dotMatrixMixes,
+                    dotMatrix: store.settings.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(scenario: KodaWaveScenario.night),
                       relaunch: true,
@@ -1004,7 +1004,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covD,
                     artistAvatarUrl: '',
                     tint: const Color(0xFFFF6B4A),
-                    dotMatrix: s.dotMatrixMixes,
+                    dotMatrix: store.settings.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(scenario: KodaWaveScenario.drive),
                       relaunch: true,

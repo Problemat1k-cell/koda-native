@@ -56,11 +56,6 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with SingleTickerProv
   late final String _personaTitle;
   late final String _personaSubtitle;
 
-  static const _monthsRu = [
-    'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
-    'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
-  ];
-
   static const _slideAccents = [
     Color(0xFFC5FB06), // Slide 0: KODA Electric Lime
     Color(0xFFA78BFA), // Slide 1: Ultraviolet Artist Glow
@@ -712,7 +707,7 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with SingleTickerProv
           const SizedBox(height: 20),
           KodaTapScale(
             scale: 0.97,
-            onTap: () => widget.store.playTracks([_topArtistBestTrack!], 0, contextLabel: 'KODA Recap'),
+            onTap: () => widget.store.playTracks([_topArtistBestTrack], 0, contextLabel: 'KODA Recap'),
             child: Container(
               padding: const EdgeInsets.all(11),
               decoration: BoxDecoration(
@@ -722,7 +717,7 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with SingleTickerProv
               ),
               child: Row(
                 children: [
-                  KodaCoverArt(url: _topArtistBestTrack!.cover, size: 44, radius: 10),
+                  KodaCoverArt(url: _topArtistBestTrack.cover, size: 44, radius: 10),
                   const SizedBox(width: 11),
                   Expanded(
                     child: Column(
@@ -730,7 +725,7 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with SingleTickerProv
                       children: [
                         Text('ЛЮБИМЫЙ ТРЕК АРТИСТА', style: KodaType.monoStyle(accent, size: 9.5, weight: FontWeight.w700, spacing: 1.2)),
                         const SizedBox(height: 2),
-                        Text(_topArtistBestTrack!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(Colors.white, size: 14.5)),
+                        Text(_topArtistBestTrack.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(Colors.white, size: 14.5)),
                       ],
                     ),
                   ),

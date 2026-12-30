@@ -149,7 +149,7 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
   }) {
     final p = KodaPalette.of(context);
     final isDotMatrixBg = s.miniPlayerBg == 'dotmatrix';
-    final isCoverBg = s.miniPlayerBg == 'cover' && track.cover.startsWith('http');
+    final isCoverBg = (s.miniPlayerBg == 'cover' && track.cover.startsWith('http')) || s.miniPlayerBg == 'dotmatrix';
     final isDarkArtBg = isCoverBg || isDotMatrixBg;
     final isTintBg = s.miniPlayerBg == 'tint';
     final progAccent = _coverProgressAccent(p, s);
@@ -609,7 +609,7 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
 
   Widget _buildMinimal(BuildContext context, KodaTrack track, KodaSettings s) {
     final p = KodaPalette.of(context);
-    final isCoverBg = s.miniPlayerBg == 'cover' && track.cover.startsWith('http');
+    final isCoverBg = (s.miniPlayerBg == 'cover' && track.cover.startsWith('http')) || s.miniPlayerBg == 'dotmatrix';
     final fg = isCoverBg ? Colors.white : p.text;
 
     return _buildSurfaceShell(
@@ -644,7 +644,7 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
     final p = KodaPalette.of(context);
     final next = widget.store.nextUpTrack;
     final liked = widget.store.isLiked(track);
-    final isCoverBg = s.miniPlayerBg == 'cover' && track.cover.startsWith('http');
+    final isCoverBg = (s.miniPlayerBg == 'cover' && track.cover.startsWith('http')) || s.miniPlayerBg == 'dotmatrix';
     final fg = isCoverBg ? Colors.white : p.text;
     final fg2 = isCoverBg ? Colors.white.withValues(alpha: 0.72) : p.text2;
     final progressPull = (_deckDragX.abs() / 90.0).clamp(0.0, 1.0);
