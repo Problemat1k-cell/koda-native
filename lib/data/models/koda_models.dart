@@ -1382,6 +1382,7 @@ class KodaSettings {
   final bool dockAutoCollapse;
   final bool dockShowLabels; // Auto-morph into 1 compact row on scroll down!
   final bool showProviderBadges;
+  final bool dotMatrixMixes;
   final bool glassEnabled;
   final String glassTier; // 'balance' | 'ultra' | 'none'
   final double glassOpacity; // 0.10 .. 0.95
@@ -1400,7 +1401,7 @@ class KodaSettings {
   final double coverRadius; // 8 .. 24
   // Mini-player customization (Мини-плеер)
   final String miniPlayerStyle; // 'capsule' | 'standard' | 'minimal' | 'deck'
-  final String miniPlayerBg; // 'standard' | 'tint' | 'cover'
+  final String miniPlayerBg; // 'dotmatrix' | 'standard' | 'tint' | 'cover'
   final String miniCoverShape; // 'circle' | 'rounded' | 'square' | 'hidden'
   final String miniProgressStyle; // 'fill' | 'line' | 'ring' | 'none'
   final String miniCornerStyle; // 'pill' | 'rounded' | 'sharp'
@@ -1477,6 +1478,7 @@ class KodaSettings {
     this.dockAutoCollapse = true,
     this.dockShowLabels = false,
     this.showProviderBadges = true,
+    this.dotMatrixMixes = true,
     this.glassEnabled = true,
     this.glassTier = 'balance',
     this.glassOpacity = 0.78,
@@ -1493,7 +1495,7 @@ class KodaSettings {
     this.autoOpenPlayerOnResume = true,
     this.coverRadius = 20,
     this.miniPlayerStyle = 'capsule',
-    this.miniPlayerBg = 'standard',
+    this.miniPlayerBg = 'dotmatrix',
     this.miniCoverShape = 'rounded',
     this.miniProgressStyle = 'fill',
     this.miniCornerStyle = 'pill',
@@ -1574,6 +1576,7 @@ class KodaSettings {
     bool? dockAutoCollapse,
     bool? dockShowLabels,
     bool? showProviderBadges,
+    bool? dotMatrixMixes,
     bool? glassEnabled,
     String? glassTier,
     double? glassOpacity,
@@ -1661,6 +1664,7 @@ class KodaSettings {
       dockAutoCollapse: dockAutoCollapse ?? this.dockAutoCollapse,
       dockShowLabels: dockShowLabels ?? this.dockShowLabels,
       showProviderBadges: showProviderBadges ?? this.showProviderBadges,
+      dotMatrixMixes: dotMatrixMixes ?? this.dotMatrixMixes,
       glassEnabled: glassEnabled ?? this.glassEnabled,
       glassTier: glassTier ?? this.glassTier,
       glassOpacity: glassOpacity ?? this.glassOpacity,
@@ -1760,6 +1764,7 @@ class KodaSettings {
         dockAutoCollapse: j['dockAutoCollapse'] != false,
         dockShowLabels: j['dockShowLabels'] == true,
         showProviderBadges: j['showProviderBadges'] != false,
+        dotMatrixMixes: j['dotMatrixMixes'] != false,
         glassEnabled: j['glassEnabled'] != false,
         glassTier: (j['glassTier'] ?? 'balance').toString(),
         glassOpacity: (j['glassOpacity'] is num) ? (j['glassOpacity'] as num).toDouble().clamp(0.10, 0.95) : 0.78,
@@ -1776,7 +1781,9 @@ class KodaSettings {
         autoOpenPlayerOnResume: j['autoOpenPlayerOnResume'] != false,
         coverRadius: (j['coverRadius'] is num) ? (j['coverRadius'] as num).toDouble().clamp(8.0, 24.0) : 20.0,
         miniPlayerStyle: (j['miniPlayerStyle'] ?? 'capsule').toString(),
-        miniPlayerBg: (j['miniPlayerBg'] ?? 'standard').toString(),
+        miniPlayerBg: (j['miniDotMatrixMigratedV62'] != true && (j['miniPlayerBg'] == null || j['miniPlayerBg'] == 'standard'))
+            ? 'dotmatrix'
+            : (j['miniPlayerBg'] ?? 'dotmatrix').toString(),
         miniCoverShape: (j['miniCoverShape'] ?? 'rounded').toString(),
         miniProgressStyle: (j['miniProgressStyle'] ?? 'fill').toString(),
         miniCornerStyle: (j['miniCornerStyle'] ?? 'pill').toString(),
@@ -1860,6 +1867,7 @@ class KodaSettings {
         'dockAutoCollapse': dockAutoCollapse,
         'dockShowLabels': dockShowLabels,
         'showProviderBadges': showProviderBadges,
+        'dotMatrixMixes': dotMatrixMixes,
         'glassEnabled': glassEnabled,
         'glassTier': glassTier,
         'glassOpacity': glassOpacity,
@@ -1877,6 +1885,7 @@ class KodaSettings {
         'coverRadius': coverRadius,
         'miniPlayerStyle': miniPlayerStyle,
         'miniPlayerBg': miniPlayerBg,
+        'miniDotMatrixMigratedV62': true,
         'miniCoverShape': miniCoverShape,
         'miniProgressStyle': miniProgressStyle,
         'miniCornerStyle': miniCornerStyle,
@@ -1932,6 +1941,20 @@ class KodaSettings {
         'proxyMigratedV59': true,
         'scClientIdOverride': scClientIdOverride,
       };
+}
+
+class KodaReleaseRadarItem {
+  final KodaTrack track;
+  final int releaseDateMs;
+  final bool isFresh;
+  final String badgeLabel;
+
+  const KodaReleaseRadarItem({
+    required this.track,
+    required this.releaseDateMs,
+    required this.isFresh,
+    required this.badgeLabel,
+  });
 }
 
 class KodaJamMember {

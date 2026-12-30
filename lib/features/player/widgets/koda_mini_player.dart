@@ -4,7 +4,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
+import '../../../core/ui/koda_dot_matrix_cover.dart';
 import '../../../core/ui/koda_icons.dart';
+import '../../../core/ui/koda_wave_ribbon.dart';
 import '../../../core/ui/koda_marquee.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
@@ -38,6 +40,17 @@ class KodaMiniPlayer extends StatefulWidget {
 
 class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
   double _deckDragX = 0.0;
+  double _swipeDx = 0.0;
+
+  Color _coverProgressAccent(KodaPalette p, KodaSettings s) {
+    final raw = widget.store.dynamicTrackTint;
+    final hsl = HSLColor.fromColor(raw);
+    if (hsl.saturation < 0.14) return p.lime;
+    return hsl
+        .withSaturation(hsl.saturation.clamp(0.42, 0.92).toDouble())
+        .withLightness(hsl.lightness.clamp(0.56, 0.72).toDouble())
+        .toColor();
+  }
 
   void _openFullPlayer(BuildContext context) {
     widget.store.hapticLight();
@@ -135,17 +148,20 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
     required Widget child,
   }) {
     final p = KodaPalette.of(context);
+    final isDotMatrixBg = s.miniPlayerBg == 'dotmatrix';
     final isCoverBg = s.miniPlayerBg == 'cover' && track.cover.startsWith('http');
+    final isDarkArtBg = isCoverBg || isDotMatrixBg;
     final isTintBg = s.miniPlayerBg == 'tint';
-    final glassAlpha = s.glassEnabled ? (s.glassTier == 'ultra' ? (s.glassOpacity * 0.86).clamp(0.45, 0.94) : 0.91) : 0.96;
-    final blurSigma = (s.glassTier == 'ultra' && !Platform.isAndroid) ? s.effectiveGlassBlur.clamp(0.0, 14.0) : 0.0;
+    final progAccent = _coverProgressAccent(p, s);
+    final glassAlpha = s.glassEnabled ? (s.glassTier == 'ultra' ? (s.glassOpacity * 0.86).clamp(0.45, 0.94).toDouble() : 0.91) : 0.96;
+    final blurSigma = (s.glassTier == 'ultra' && !Platform.isAndroid) ? s.effectiveGlassBlur.clamp(0.0, 14.0).toDouble() : 0.0;
     final glassBase = p.isLight ? Colors.white : const Color(0xFF141519);
 
     final baseBg = isTintBg
         ? Color.lerp(glassBase, widget.store.dynamicTrackTint, p.isLight ? 0.18 : 0.26)!.withValues(alpha: glassAlpha)
-        : (isCoverBg ? const Color(0xFF0A0B0E) : glassBase.withValues(alpha: glassAlpha));
-    final rimColor = isCoverBg
-        ? Colors.white.withValues(alpha: 0.18)
+        : (isDarkArtBg ? const Color(0xFF07080B) : glassBase.withValues(alpha: glassAlpha));
+    final rimColor = isDarkArtBg
+        ? Color.lerp(Colors.white.withValues(alpha: 0.18), progAccent.withValues(alpha: 0.42), 0.45)!
         : (p.isLight ? Colors.black : Colors.white).withValues(alpha: p.isLight ? 0.10 : 0.14);
 
     Widget inner = Container(
@@ -164,7 +180,7 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
       ),
       child: Stack(
         children: [
-          if (s.glassEnabled && !isCoverBg)
+          if (s.glassEnabled && !isDarkArtBg)
             Positioned(
               top: 0,
               left: 20,
@@ -184,6 +200,35 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
                 ),
               ),
             ),
+          if (isDotMatrixBg)
+            Positioned.fill(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  KodaDotMatrixCover(
+                    imageUrl: track.cover,
+                    fallbackTint: progAccent,
+                    dotStep: 5.4,
+                    dotRadiusRatio: 0.37,
+                    borderRadius: radius > 60 ? 32 : radius,
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.62),
+                          Colors.black.withValues(alpha: 0.40),
+                          Colors.black.withValues(alpha: 0.64),
+                        ],
+                        stops: const [0.0, 0.50, 1.0],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (isCoverBg)
             Positioned.fill(
               child: Stack(
@@ -197,7 +242,6 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
                     memCacheWidth: 420,
                     errorWidget: (_, __, ___) => const SizedBox.shrink(),
                   ),
-                  // Editorial left-to-right scrim: crisp visible artwork in center + sharp legible text & controls
                   DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -223,12 +267,19 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
                   final durSec = widget.store.durationNotifier.value.inSeconds > 0
                       ? widget.store.durationNotifier.value.inSeconds
                       : (track.duration > 0 ? track.duration : 1);
-                  final frac = (pos.inSeconds / durSec).clamp(0.0, 1.0);
+                  final double frac = (pos.inSeconds / durSec).clamp(0.0, 1.0).toDouble();
                   return FractionallySizedBox(
                     alignment: Alignment.centerLeft,
                     widthFactor: frac,
                     child: Container(
-                      color: (isCoverBg ? Colors.white : p.lime).withValues(alpha: isCoverBg ? 0.12 : (p.isLight ? 0.12 : 0.10)),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            progAccent.withValues(alpha: isDarkArtBg ? 0.22 : (p.isLight ? 0.14 : 0.13)),
+                            progAccent.withValues(alpha: isDarkArtBg ? 0.08 : 0.05),
+                          ],
+                        ),
+                      ),
                     ),
                   );
                 },
@@ -245,11 +296,22 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
                   final durSec = widget.store.durationNotifier.value.inSeconds > 0
                       ? widget.store.durationNotifier.value.inSeconds
                       : (track.duration > 0 ? track.duration : 1);
-                  return LinearProgressIndicator(
-                    value: (pos.inSeconds / durSec).clamp(0.0, 1.0),
-                    minHeight: 2.2,
-                    backgroundColor: (isCoverBg ? Colors.white : p.text).withValues(alpha: 0.08),
-                    valueColor: AlwaysStoppedAnimation<Color>(p.lime),
+                  final double frac = (pos.inSeconds / durSec).clamp(0.0, 1.0).toDouble();
+                  return Container(
+                    height: 2.6,
+                    color: (isDarkArtBg ? Colors.white : p.text).withValues(alpha: 0.09),
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: frac,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: progAccent,
+                          boxShadow: [
+                            BoxShadow(color: progAccent.withValues(alpha: 0.72), blurRadius: 8),
+                          ],
+                        ),
+                      ),
+                    ),
                   );
                 },
               ),
@@ -259,7 +321,7 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
       ),
     );
 
-    if (blurSigma > 0.5 && !isCoverBg) {
+    if (blurSigma > 0.5 && !isDarkArtBg) {
       inner = BackdropFilter(
         filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
         child: inner,
@@ -274,8 +336,9 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
 
   Widget _playButton(KodaPalette p, KodaTrack track, KodaSettings s, {double size = 36, bool forceLightFg = false}) {
     final showRing = s.miniProgressStyle == 'ring';
-    final btnBg = forceLightFg ? Colors.white.withValues(alpha: 0.16) : p.surface2;
-    final btnBorder = forceLightFg ? Colors.white.withValues(alpha: 0.22) : p.border;
+    final accentCol = _coverProgressAccent(p, s);
+    final btnBg = forceLightFg ? Colors.white.withValues(alpha: 0.14) : p.surface2;
+    final btnBorder = forceLightFg ? accentCol.withValues(alpha: 0.36) : p.border;
 
     final core = KodaTapScale(
       scale: 0.86,
@@ -290,11 +353,11 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
         ),
         child: Center(
           child: widget.store.loadingTrack
-              ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: p.lime))
+              ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: accentCol))
               : KodaVectorIcon(
                   widget.store.isPlaying ? KodaIcon.pause : KodaIcon.play,
                   size: size * 0.43,
-                  color: p.lime,
+                  color: forceLightFg ? Colors.white : accentCol,
                 ),
         ),
       ),
@@ -316,10 +379,10 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
               width: size + 5,
               height: size + 5,
               child: CircularProgressIndicator(
-                value: frac,
-                strokeWidth: 2.0,
+                value: frac.toDouble(),
+                strokeWidth: 2.2,
                 backgroundColor: (forceLightFg ? Colors.white : p.text).withValues(alpha: 0.14),
-                valueColor: AlwaysStoppedAnimation<Color>(p.lime),
+                valueColor: AlwaysStoppedAnimation<Color>(accentCol),
               ),
             );
           },
@@ -341,15 +404,24 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
         onVerticalDragEnd: (d) {
           if ((d.primaryVelocity ?? 0) < -180) _openFullPlayer(context);
         },
+        onHorizontalDragUpdate: (d) => setState(() => _swipeDx = (_swipeDx + d.delta.dx).clamp(-56.0, 56.0).toDouble()),
+        onHorizontalDragCancel: () => setState(() => _swipeDx = 0.0),
         onHorizontalDragEnd: (d) {
           final v = d.primaryVelocity ?? 0;
-          if (v < -240) {
+          final dx = _swipeDx;
+          setState(() => _swipeDx = 0.0);
+          if (v < -210 || dx < -40) {
             _runMiniSwipe(s.swipeMiniLeft, track);
-          } else if (v > 240) {
+          } else if (v > 210 || dx > 40) {
             _runMiniSwipe(s.swipeMiniRight, track);
           }
         },
-        child: _buildCompactMorph(context, track, s),
+        child: AnimatedContainer(
+          duration: _swipeDx == 0.0 ? const Duration(milliseconds: 220) : Duration.zero,
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(_swipeDx * 0.45, 0, 0),
+          child: _buildCompactMorph(context, track, s),
+        ),
       );
     }
 
@@ -362,19 +434,28 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
       onVerticalDragEnd: (d) {
         if ((d.primaryVelocity ?? 0) < -180) _openFullPlayer(context);
       },
+      onHorizontalDragUpdate: (d) => setState(() => _swipeDx = (_swipeDx + d.delta.dx).clamp(-64.0, 64.0).toDouble()),
+      onHorizontalDragCancel: () => setState(() => _swipeDx = 0.0),
       onHorizontalDragEnd: (d) {
         final v = d.primaryVelocity ?? 0;
-        if (v < -240) {
+        final dx = _swipeDx;
+        setState(() => _swipeDx = 0.0);
+        if (v < -210 || dx < -42) {
           _runMiniSwipe(s.swipeMiniLeft, track);
-        } else if (v > 240) {
+        } else if (v > 210 || dx > 42) {
           _runMiniSwipe(s.swipeMiniRight, track);
         }
       },
-      child: switch (s.miniPlayerStyle) {
-        'standard' => _buildStandard(context, track, s),
-        'minimal' => _buildMinimal(context, track, s),
-        _ => _buildCapsule(context, track, s),
-      },
+      child: AnimatedContainer(
+        duration: _swipeDx == 0.0 ? const Duration(milliseconds: 220) : Duration.zero,
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(_swipeDx * 0.48, 0, 0),
+        child: switch (s.miniPlayerStyle) {
+          'standard' => _buildStandard(context, track, s),
+          'minimal' => _buildMinimal(context, track, s),
+          _ => _buildCapsule(context, track, s),
+        },
+      ),
     );
   }
 
@@ -382,9 +463,10 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
   /// Ultra-sleek 50px pill used inside the scroll-collapsed 1-row Morph Dock!
   Widget _buildCompactMorph(BuildContext context, KodaTrack track, KodaSettings s) {
     final p = KodaPalette.of(context);
-    final isCoverBg = s.miniPlayerBg == 'cover' && track.cover.startsWith('http');
+    final isCoverBg = (s.miniPlayerBg == 'cover' && track.cover.startsWith('http')) || s.miniPlayerBg == 'dotmatrix';
     final fg = isCoverBg ? Colors.white : p.text;
-    final fg2 = isCoverBg ? Colors.white.withValues(alpha: 0.72) : p.text2;
+    final fg2 = isCoverBg ? Colors.white.withValues(alpha: 0.74) : p.text2;
+    final specCol = _coverProgressAccent(p, s);
 
     return _buildSurfaceShell(
       context: context,
@@ -418,7 +500,11 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
                 ],
               ),
             ),
-            const SizedBox(width: 4),
+            if (widget.store.isPlaying) ...[
+              const SizedBox(width: 6),
+              KodaMiniWaveBars(playing: true, color: specCol, height: 11),
+            ],
+            const SizedBox(width: 7),
             _playButton(p, track, s, size: 34, forceLightFg: isCoverBg),
           ],
         ),
@@ -429,9 +515,10 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
   Widget _buildCapsule(BuildContext context, KodaTrack track, KodaSettings s) {
     final p = KodaPalette.of(context);
     final liked = widget.store.isLiked(track);
-    final isCoverBg = s.miniPlayerBg == 'cover' && track.cover.startsWith('http');
+    final isCoverBg = (s.miniPlayerBg == 'cover' && track.cover.startsWith('http')) || s.miniPlayerBg == 'dotmatrix';
     final fg = isCoverBg ? Colors.white : p.text;
-    final fg2 = isCoverBg ? Colors.white.withValues(alpha: 0.72) : p.text2;
+    final fg2 = isCoverBg ? Colors.white.withValues(alpha: 0.74) : p.text2;
+    final specCol = _coverProgressAccent(p, s);
 
     return _buildSurfaceShell(
       context: context,
@@ -456,12 +543,17 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
                 ],
               ),
             ),
+            if (widget.store.isPlaying)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: KodaMiniWaveBars(playing: true, color: specCol, height: 12),
+              ),
             KodaTapScale(
               scale: 0.84,
               onTap: () => widget.store.toggleLike(track),
               child: Padding(
                 padding: const EdgeInsets.all(8),
-                child: KodaVectorIcon(liked ? KodaIcon.heartFilled : KodaIcon.heart, size: 18, color: liked ? p.lime : fg2),
+                child: KodaVectorIcon(liked ? KodaIcon.heartFilled : KodaIcon.heart, size: 18, color: liked ? specCol : fg2),
               ),
             ),
             _playButton(p, track, s, size: 36, forceLightFg: isCoverBg),
@@ -474,9 +566,9 @@ class _KodaMiniPlayerState extends State<KodaMiniPlayer> {
   Widget _buildStandard(BuildContext context, KodaTrack track, KodaSettings s) {
     final p = KodaPalette.of(context);
     final liked = widget.store.isLiked(track);
-    final isCoverBg = s.miniPlayerBg == 'cover' && track.cover.startsWith('http');
+    final isCoverBg = (s.miniPlayerBg == 'cover' && track.cover.startsWith('http')) || s.miniPlayerBg == 'dotmatrix';
     final fg = isCoverBg ? Colors.white : p.text;
-    final fg2 = isCoverBg ? Colors.white.withValues(alpha: 0.72) : p.text2;
+    final fg2 = isCoverBg ? Colors.white.withValues(alpha: 0.74) : p.text2;
 
     return _buildSurfaceShell(
       context: context,

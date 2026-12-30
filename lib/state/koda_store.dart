@@ -45,6 +45,7 @@ class KodaStore extends ChangeNotifier {
   static const _kLastUpdateCheckMs = 'koda_v5_last_update_check_ms';
   static const _kDismissedUpdateTag = 'koda_v5_dismissed_update_tag';
   static const _kDeviceId = 'koda_v5_device_id';
+  static const _kDismissedRecapMonth = 'koda_v6_dismissed_recap_month';
 
   final KodaApiClient api;
   final KodaAudioEngine audio;
@@ -154,6 +155,7 @@ class KodaStore extends ChangeNotifier {
   Timer? _cloudStateBackupTimer;
   bool _flushingLikes = false;
   bool _cloudStateDirty = false;
+  bool _profileDirty = false;
   final Set<String> _pendingLikeKeys = {};
   final Set<String> _pendingUnlikeKeys = {};
   String _syncedAccountToken = '';
@@ -182,6 +184,11 @@ class KodaStore extends ChangeNotifier {
   Timer? _jamPollTimer;
   int _jamLastAppliedRev = 0;
   bool _applyingRemoteJam = false;
+
+  // --- Smart Release Radar & End-of-Month Recap Banner ---
+  List<KodaReleaseRadarItem> _releaseRadar = [];
+  bool _loadingReleaseRadar = false;
+  String _dismissedRecapMonthKey = '';
   final Map<String, bool> _preferredUncensoredByTrack = {};
   String _lastNowPlayingSig = '';
   int _lastNowPlayingMs = 0;
@@ -287,7 +294,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '6.0.0';
+  static const String appVersion = '6.2.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -311,6 +318,74 @@ class KodaStore extends ChangeNotifier {
   KodaJamRoom? get activeJam => _activeJam;
   bool get inJam => _activeJam != null;
   bool get isJamHost => _activeJam != null && _profile != null && _activeJam!.hostTgId == _profile!.id;
+  List<KodaReleaseRadarItem> get releaseRadar => List.unmodifiable(_releaseRadar);
+  bool get loadingReleaseRadar => _loadingReleaseRadar;
+
+  /// End-of-Month Recap window: active during the last 3 days of a month OR first 4 days of the next month!
+  ({int year, int month, String key, String monthLabel, bool isEndOfMonthReady, int daysUntilReady}) get currentRecapPeriod {
+    final now = DateTime.now();
+    final daysInCur = DateTime(now.year, now.month + 1, 0).day;
+    final daysLeft = daysInCur - now.day;
+    const monthsRu = [
+      'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+      'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
+    ];
+    if (daysLeft <= 2) {
+      return (
+        year: now.year,
+        month: now.month,
+        key: '${now.year}-${now.month}',
+        monthLabel: monthsRu[(now.month - 1).clamp(0, 11).toInt()],
+        isEndOfMonthReady: true,
+        daysUntilReady: 0,
+      );
+    }
+    final prevDt = DateTime(now.year, now.month - 1, 1);
+    final prevStart = prevDt.millisecondsSinceEpoch;
+    final prevEnd = DateTime(now.year, now.month, 1).millisecondsSinceEpoch;
+    final prevCount = _history.where((e) => !e.skipped && e.listenedSec >= 25 && e.playedAtMs >= prevStart && e.playedAtMs < prevEnd).length;
+    if (prevCount >= 3) {
+      return (
+        year: prevDt.year,
+        month: prevDt.month,
+        key: '${prevDt.year}-${prevDt.month}',
+        monthLabel: monthsRu[(prevDt.month - 1).clamp(0, 11).toInt()],
+        isEndOfMonthReady: true,
+        daysUntilReady: 0,
+      );
+    }
+    return (
+      year: now.year,
+      month: now.month,
+      key: '${now.year}-${now.month}',
+      monthLabel: monthsRu[(now.month - 1).clamp(0, 11).toInt()],
+      isEndOfMonthReady: false,
+      daysUntilReady: daysLeft,
+    );
+  }
+
+  bool get hasEndOfMonthRecapBanner {
+    final now = DateTime.now();
+    final daysInCur = DateTime(now.year, now.month + 1, 0).day;
+    final inWindow = (daysInCur - now.day) <= 2 || now.day <= 4;
+    if (!inWindow) return false;
+    final period = currentRecapPeriod;
+    if (!period.isEndOfMonthReady || period.key == _dismissedRecapMonthKey) return false;
+    final startMs = DateTime(period.year, period.month, 1).millisecondsSinceEpoch;
+    final endMs = DateTime(period.year, period.month + 1, 1).millisecondsSinceEpoch;
+    final count = _history.where((e) => !e.skipped && e.listenedSec >= 25 && e.playedAtMs >= startMs && e.playedAtMs < endMs).length;
+    return count >= 3;
+  }
+
+  Future<void> dismissEndOfMonthRecapBanner() async {
+    final key = currentRecapPeriod.key;
+    _dismissedRecapMonthKey = key;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kDismissedRecapMonth, key);
+    } catch (_) {}
+  }
   KodaHandoffSnapshot? get remoteHandoff => _remoteHandoff;
   bool get hasVisibleHandoff =>
       _remoteHandoff != null &&
@@ -547,6 +622,7 @@ class KodaStore extends ChangeNotifier {
     unawaited(refreshWave(startPlayback: false));
     unawaited(loadChart('RU'));
     unawaited(loadHomeDiscovery());
+    unawaited(loadReleaseRadar());
     _bumpThemeIfChanged();
     unawaited(_syncNativeWidget());
     unawaited(_refreshSceneCovers());
@@ -629,6 +705,7 @@ class KodaStore extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _lastUpdateCheckMs = prefs.getInt(_kLastUpdateCheckMs) ?? 0;
       _dismissedUpdateTag = prefs.getString(_kDismissedUpdateTag) ?? '';
+      _dismissedRecapMonthKey = prefs.getString(_kDismissedRecapMonth) ?? '';
       var devId = prefs.getString(_kDeviceId) ?? '';
       if (devId.isEmpty) {
         final rnd = Random();
@@ -1977,7 +2054,7 @@ class KodaStore extends ChangeNotifier {
       KodaHistoryEntry(
         track: cur,
         playedAtMs: DateTime.now().millisecondsSinceEpoch,
-        listenedSec: playedSec.clamp(minListenSec, totalSec > 0 ? max(minListenSec, totalSec) : 1200),
+        listenedSec: playedSec.clamp(minListenSec, totalSec > 0 ? max<int>(minListenSec, totalSec) : 1200).toInt(),
         completed: wasCompleted,
         skipped: false,
       ),
@@ -2566,6 +2643,50 @@ class KodaStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> loadReleaseRadar({bool force = false}) async {
+    if (_loadingReleaseRadar) return;
+    if (!force && _releaseRadar.isNotEmpty) return;
+    _loadingReleaseRadar = true;
+    try {
+      final seeds = <String>[];
+      final seen = <String>{};
+      void addSeed(String raw) {
+        final clean = raw.trim();
+        if (clean.length >= 2 && seen.add(clean.toLowerCase())) seeds.add(clean);
+      }
+      // Priority 1: most-listened artists from genuine history
+      final histCount = <String, int>{};
+      for (final e in _history.where((h) => !h.skipped && h.listenedSec >= 25)) {
+        final a = e.track.primaryArtist.trim();
+        if (a.isNotEmpty) histCount[a] = (histCount[a] ?? 0) + 1;
+      }
+      final topHist = histCount.keys.toList()..sort((a, b) => (histCount[b] ?? 0).compareTo(histCount[a] ?? 0));
+      for (final a in topHist.take(5)) {
+        addSeed(a);
+      }
+      // Priority 2: favorite artists & recent likes
+      for (final fa in _favoriteArtists.take(5)) {
+        addSeed(fa.name);
+      }
+      for (final t in _likes.take(8)) {
+        addSeed(t.primaryArtist);
+      }
+      if (seeds.isEmpty) {
+        for (final a in _ruScene.take(5)) {
+          addSeed(a.name);
+        }
+      }
+      final items = await api.fetchArtistReleaseRadar(seeds.take(8).toList());
+      if (items.isNotEmpty) {
+        _releaseRadar = items;
+      }
+    } catch (_) {
+    } finally {
+      _loadingReleaseRadar = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> loadHomeDiscovery({bool force = false}) async {
     if (_loadingHomeDiscovery) return;
     if (!force && _similarFeed != null && _nicheTracks.isNotEmpty) return;
@@ -3113,7 +3234,54 @@ class KodaStore extends ChangeNotifier {
     _linkedGoogle = res.linkedGoogle;
     _linkedTelegram = res.linkedTelegram;
     _linkedGoogleEmail = res.linkedGoogleEmail;
-    if (res.profile != null) _profile = res.profile;
+    if (res.profile != null) {
+      final cloudP = res.profile!;
+      final localP = _profile;
+      final sameAccount = localP != null && (localP.id == 0 || localP.id == cloudP.id);
+      if (sameAccount && _profileDirty) {
+        // Local edit hasn't been confirmed by server yet — keep local customizations & re-push!
+        _profile = KodaUserProfile(
+          id: cloudP.id,
+          displayName: localP.displayName,
+          username: localP.username,
+          bio: localP.bio,
+          statusText: localP.statusText,
+          avatarUrl: localP.avatarUrl.isNotEmpty ? localP.avatarUrl : cloudP.avatarUrl,
+          bannerTheme: localP.bannerTheme,
+          bannerUrl: localP.bannerUrl,
+          profileBgUrl: localP.profileBgUrl,
+          headerStyle: localP.headerStyle,
+          nickFont: localP.nickFont,
+          nickEffect: localP.nickEffect,
+          profileAccentHex: localP.profileAccentHex,
+          tgLink: localP.tgLink,
+          discordHandle: localP.discordHandle,
+          customLink: localP.customLink,
+          showcaseItems: localP.showcaseItems,
+        );
+        unawaited(api.saveProfile(_sessionToken, _profile!).then((ok) {
+          if (ok) _profileDirty = false;
+        }));
+      } else if (sameAccount) {
+        // Non-destructive merge: preserve local custom styling & picked base64 photos if cloud lacks them!
+        _profile = cloudP.copyWith(
+          statusText: cloudP.statusText.isNotEmpty ? cloudP.statusText : localP.statusText,
+          avatarUrl: cloudP.avatarUrl.isNotEmpty ? cloudP.avatarUrl : localP.avatarUrl,
+          bannerUrl: cloudP.bannerUrl.isNotEmpty ? cloudP.bannerUrl : localP.bannerUrl,
+          profileBgUrl: cloudP.profileBgUrl.isNotEmpty ? cloudP.profileBgUrl : localP.profileBgUrl,
+          headerStyle: cloudP.headerStyle != 'avatar' ? cloudP.headerStyle : localP.headerStyle,
+          nickFont: cloudP.nickFont != 'default' ? cloudP.nickFont : localP.nickFont,
+          nickEffect: cloudP.nickEffect != 'none' ? cloudP.nickEffect : localP.nickEffect,
+          profileAccentHex: cloudP.profileAccentHex.isNotEmpty ? cloudP.profileAccentHex : localP.profileAccentHex,
+          tgLink: cloudP.tgLink.isNotEmpty ? cloudP.tgLink : localP.tgLink,
+          discordHandle: cloudP.discordHandle.isNotEmpty ? cloudP.discordHandle : localP.discordHandle,
+          customLink: cloudP.customLink.isNotEmpty ? cloudP.customLink : localP.customLink,
+          showcaseItems: cloudP.showcaseItems.isNotEmpty ? cloudP.showcaseItems : localP.showcaseItems,
+        );
+      } else {
+        _profile = cloudP;
+      }
+    }
     final h = res.handoff;
     if (h != null && h.isFresh && h.deviceId != _deviceId && h.updatedAtMs != _dismissedHandoffTs) {
       final sameTrackNow = currentTrack != null &&
@@ -3260,9 +3428,11 @@ class KodaStore extends ChangeNotifier {
       customLink: customLink?.trim(),
       showcaseItems: showcaseItems,
     );
+    _profileDirty = true;
     notifyListeners();
     await _persistLocalState();
-    await api.saveProfile(_sessionToken, _profile!);
+    final savedRemote = await api.saveProfile(_sessionToken, _profile!);
+    if (savedRemote) _profileDirty = false;
     showToast('Профиль обновлён');
   }
 
@@ -3391,7 +3561,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '6.0.0',
+        'version': '6.2.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),
@@ -3696,6 +3866,7 @@ class KodaStore extends ChangeNotifier {
     _activeJam = null;
     _sessionToken = '';
     _profile = null;
+    _profileDirty = false;
     _isAdmin = false;
     _linkedGoogle = false;
     _linkedTelegram = false;

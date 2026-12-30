@@ -73,6 +73,72 @@ function sanitizeSafeUrl(raw, maxLen = 500) {
   }
 }
 
+function sanitizeMediaOrImageUrl(raw, maxDataLen = 450000) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
+    return s.length <= maxDataLen ? s : '';
+  }
+  return sanitizeSafeUrl(s, 600);
+}
+
+function sanitizeProfileCustom(payload) {
+  if (!payload || typeof payload !== 'object') return {};
+  const cleanHex = (v) => {
+    const s = String(v || '').trim();
+    return /^#?[0-9a-fA-F]{6}$/.test(s) ? (s.startsWith('#') ? s : '#' + s) : '';
+  };
+  const rawShow = Array.isArray(payload.showcase_items) ? payload.showcase_items : (Array.isArray(payload.showcaseItems) ? payload.showcaseItems : null);
+  const showcaseItems = rawShow
+    ? rawShow.slice(0, 3).map(it => {
+        if (!it || typeof it !== 'object') return null;
+        return {
+          type: String(it.type || 'playlist').slice(0, 24),
+          id: String(it.id || '').slice(0, 120),
+          title: String(it.title || '').slice(0, 80),
+          subtitle: String(it.subtitle || '').slice(0, 80),
+          cover: sanitizeMediaOrImageUrl(it.cover || '', 240000)
+        };
+      }).filter(Boolean)
+    : undefined;
+
+  const out = {};
+  if (payload.status_text !== undefined || payload.statusText !== undefined) {
+    out.status_text = String(payload.status_text ?? payload.statusText ?? '').trim().slice(0, 80);
+  }
+  if (payload.profile_bg_url !== undefined || payload.profileBgUrl !== undefined) {
+    out.profile_bg_url = sanitizeMediaOrImageUrl(payload.profile_bg_url ?? payload.profileBgUrl ?? '', 450000);
+  }
+  if (payload.header_style !== undefined || payload.headerStyle !== undefined) {
+    const hs = String(payload.header_style ?? payload.headerStyle ?? 'avatar').trim();
+    out.header_style = ['avatar', 'large', 'banner', 'centered'].includes(hs) ? hs : 'avatar';
+  }
+  if (payload.nick_font !== undefined || payload.nickFont !== undefined) {
+    const nf = String(payload.nick_font ?? payload.nickFont ?? 'default').trim();
+    out.nick_font = ['default', 'mono', 'italic', 'wide', 'thin', 'heavy'].includes(nf) ? nf : 'default';
+  }
+  if (payload.nick_effect !== undefined || payload.nickEffect !== undefined) {
+    const ne = String(payload.nick_effect ?? payload.nickEffect ?? 'none').trim();
+    out.nick_effect = ['none', 'shimmer', 'lime', 'neon', 'highlight', '3d', 'retro'].includes(ne) ? ne : 'none';
+  }
+  if (payload.profile_accent !== undefined || payload.profileAccentHex !== undefined) {
+    out.profile_accent = cleanHex(payload.profile_accent ?? payload.profileAccentHex ?? '');
+  }
+  if (payload.tg_link !== undefined || payload.tgLink !== undefined) {
+    out.tg_link = String(payload.tg_link ?? payload.tgLink ?? '').trim().slice(0, 120);
+  }
+  if (payload.discord_handle !== undefined || payload.discordHandle !== undefined) {
+    out.discord_handle = String(payload.discord_handle ?? payload.discordHandle ?? '').trim().slice(0, 80);
+  }
+  if (payload.custom_link !== undefined || payload.customLink !== undefined) {
+    out.custom_link = String(payload.custom_link ?? payload.customLink ?? '').trim().slice(0, 200);
+  }
+  if (showcaseItems !== undefined) {
+    out.showcase_items = showcaseItems;
+  }
+  return out;
+}
+
 function sanitizeClientTastePatch(rawPatch) {
   if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return {};
   // SECURITY: Strict allowlist! Blocks privilege escalation via `artist_verification`, `friend_ids`, etc.
@@ -1405,12 +1471,17 @@ export default async function handler(req, res) {
           eta: sys.settings.maintenance_eta,
           auto_approve_tracks: Boolean(sys.settings.auto_approve_tracks)
         },
-        profile: userRes.data || {
-          tg_id: tgId,
-          display_name: tgFullName,
-          username: tgHandle,
-          avatar_url: tgUser.photo_url || ''
-        },
+        profile: userRes.data
+          ? {
+              ...(tasteProfile.profile_custom && typeof tasteProfile.profile_custom === 'object' ? tasteProfile.profile_custom : {}),
+              ...userRes.data
+            }
+          : {
+              tg_id: tgId,
+              display_name: tgFullName,
+              username: tgHandle,
+              avatar_url: tgUser.photo_url || ''
+            },
         artist_verification: artistVerification,
         my_releases: myReleases,
         approved_releases: approvedReleases,
@@ -1638,16 +1709,28 @@ export default async function handler(req, res) {
       }
 
       if (action === 'save_profile') {
-        const { display_name, username, bio, avatar_url, banner_theme, banner_url } = payload || {};
+        const p = payload || {};
+        const { display_name, username, bio, avatar_url, banner_theme, banner_url } = p;
         const cleanUname = String(username || '').trim().slice(0, 64);
         const normUname = cleanUname ? (cleanUname.startsWith('@') ? cleanUname : '@' + cleanUname) : '';
+
+        const { data: existingUser } = await supabase
+          .from('koda_users')
+          .select('taste_profile')
+          .eq('tg_id', tgId)
+          .maybeSingle();
+        const prevTp = (existingUser?.taste_profile && typeof existingUser.taste_profile === 'object') ? existingUser.taste_profile : {};
+        const prevCustom = (prevTp.profile_custom && typeof prevTp.profile_custom === 'object') ? prevTp.profile_custom : {};
+        const nextCustom = { ...prevCustom, ...sanitizeProfileCustom(p) };
+
         await supabase.from('koda_users').update({
           display_name: String(display_name || '').trim().slice(0, 64),
           username: normUname,
           bio: String(bio || '').slice(0, 320),
-          avatar_url: sanitizeSafeUrl(avatar_url),
+          avatar_url: sanitizeMediaOrImageUrl(avatar_url, 380000),
           banner_theme: String(banner_theme || 'obsidian').slice(0, 40),
-          banner_url: sanitizeSafeUrl(banner_url),
+          banner_url: sanitizeMediaOrImageUrl(banner_url, 420000),
+          taste_profile: { ...prevTp, profile_custom: nextCustom },
           updated_at: new Date().toISOString()
         }).eq('tg_id', tgId);
         return res.status(200).json({ ok: true });
@@ -1709,9 +1792,14 @@ export default async function handler(req, res) {
         const playlistsMirror = incomingPlaylists.map(compactPlaylistForMirror).filter(Boolean).slice(0, 20);
 
         const safeTastePatch = sanitizeClientTastePatch(payload?.taste_profile);
+        const prevCustom = (prevTp.profile_custom && typeof prevTp.profile_custom === 'object') ? prevTp.profile_custom : {};
+        const incomingCustom = sanitizeProfileCustom(p);
         const nextTp = {
           ...prevTp,
           ...safeTastePatch,
+          ...(Object.keys(prevCustom).length || Object.keys(incomingCustom).length
+            ? { profile_custom: { ...prevCustom, ...incomingCustom } }
+            : {}),
           favorite_artists: mergedFavs,
           saved_playlist_ids: mergedSavedIds,
           likes_mirror: likesMirror,
@@ -1739,9 +1827,9 @@ export default async function handler(req, res) {
           display_name: dispName,
           username: normUname,
           bio: p.bio !== undefined ? String(p.bio || '') : (existingUser?.bio || ''),
-          avatar_url: sanitizeSafeUrl(p.avatar_url) || existingUser?.avatar_url || sanitizeSafeUrl(tgUser.photo_url) || '',
+          avatar_url: (p.avatar_url !== undefined ? sanitizeMediaOrImageUrl(p.avatar_url, 380000) : existingUser?.avatar_url) || sanitizeSafeUrl(tgUser.photo_url) || '',
           banner_theme: String(p.banner_theme || existingUser?.banner_theme || 'obsidian').slice(0, 40),
-          banner_url: p.banner_url !== undefined ? sanitizeSafeUrl(p.banner_url) : (existingUser?.banner_url || ''),
+          banner_url: p.banner_url !== undefined ? sanitizeMediaOrImageUrl(p.banner_url, 420000) : (existingUser?.banner_url || ''),
           settings: mergedSettings,
           taste_profile: nextTp,
           updated_at: new Date().toISOString()

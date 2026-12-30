@@ -387,4 +387,48 @@ void main() {
     expect(room.positionSec, 42);
     expect(room.track?.title, 'Track One');
   });
+
+  test('KodaUserProfile custom styling & dotMatrixMixes survive JSON round-trip', () {
+    final prof = const KodaUserProfile(
+      id: 777,
+      displayName: 'pr0blema',
+      username: '@pr0bl6mat1',
+      statusText: 'в потоке',
+      avatarUrl: 'data:image/jpeg;base64,AAAA',
+      bannerUrl: 'data:image/jpeg;base64,BBBB',
+      profileBgUrl: 'data:image/jpeg;base64,CCCC',
+      headerStyle: 'centered',
+      nickFont: 'mono',
+      nickEffect: 'neon',
+      profileAccentHex: '#C5FB06',
+      tgLink: '@pr0bl6mat1',
+      discordHandle: 'problema',
+      customLink: 'https://koda.app',
+    );
+    final restored = KodaUserProfile.fromJson(prof.toJson());
+    expect(restored.statusText, 'в потоке');
+    expect(restored.avatarUrl, 'data:image/jpeg;base64,AAAA');
+    expect(restored.profileBgUrl, 'data:image/jpeg;base64,CCCC');
+    expect(restored.headerStyle, 'centered');
+    expect(restored.nickFont, 'mono');
+    expect(restored.nickEffect, 'neon');
+    expect(restored.profileAccentHex, '#C5FB06');
+    expect(restored.discordHandle, 'problema');
+
+    final s = KodaSettings.fromJson(const KodaSettings(dotMatrixMixes: false).toJson());
+    expect(s.dotMatrixMixes, isFalse);
+    expect(const KodaSettings().dotMatrixMixes, isTrue);
+    expect(const KodaSettings().miniPlayerBg, 'dotmatrix');
+    expect(KodaSettings.fromJson(const {'miniPlayerBg': 'standard'}).miniPlayerBg, 'dotmatrix');
+    expect(KodaSettings.fromJson(const {'miniPlayerBg': 'standard', 'miniDotMatrixMigratedV62': true}).miniPlayerBg, 'standard');
+
+    const radar = KodaReleaseRadarItem(
+      track: KodaTrack(id: 'r1', title: 'Fresh Drop', artist: 'Artist X'),
+      releaseDateMs: 1798000000000,
+      isFresh: true,
+      badgeLabel: 'Сегодня',
+    );
+    expect(radar.isFresh, isTrue);
+    expect(radar.badgeLabel, 'Сегодня');
+  });
 }

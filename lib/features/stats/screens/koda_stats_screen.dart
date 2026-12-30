@@ -227,9 +227,17 @@ class _KodaStatsScreenState extends State<KodaStatsScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('KODA Recap · Итоги месяца', style: KodaType.title(p.text, size: 15, weight: FontWeight.w700)),
+                              Text(
+                                'KODA Recap · ${store.currentRecapPeriod.monthLabel}',
+                                style: KodaType.title(p.text, size: 15, weight: FontWeight.w700),
+                              ),
                               const SizedBox(height: 2),
-                              Text('Смотреть сторис с главным артистом и топ-5 треками', style: KodaType.caption(p.text2, size: 12)),
+                              Text(
+                                store.currentRecapPeriod.isEndOfMonthReady
+                                    ? 'Итоги месяца готовы · открыть с твоим саундтреком'
+                                    : 'Итоги соберутся в конце месяца (через ${store.currentRecapPeriod.daysUntilReady} дн.) · превью',
+                                style: KodaType.caption(p.text2, size: 12),
+                              ),
                             ],
                           ),
                         ),

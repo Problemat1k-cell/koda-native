@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_charts_carousel.dart';
+import '../../../core/ui/koda_dot_matrix_cover.dart';
 import '../../../core/ui/koda_icons.dart';
 import '../../../core/ui/koda_logo.dart';
 import '../../../core/ui/koda_provider_icons.dart';
@@ -12,6 +13,7 @@ import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../library/screens/koda_playlist_screen.dart';
 import '../../social/widgets/koda_jam_sheet.dart';
+import '../../stats/screens/koda_recap_screen.dart';
 import '../../player/widgets/koda_track_sheets.dart';
 import '../../taste/screens/koda_taste_screen.dart';
 import '../../wave/screens/koda_wave_studio_screen.dart';
@@ -310,6 +312,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
           store.refreshWave(startPlayback: false),
           store.loadChart(store.chartRegion, force: true),
           store.loadHomeDiscovery(force: true),
+          store.loadReleaseRadar(force: true),
         ]);
       },
       child: NotificationListener<ScrollNotification>(
@@ -617,6 +620,87 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
             ),
           ),
 
+          // End-of-Month KODA Recap Ready Banner (auto-appears at the end of every month!)
+          if (store.hasEndOfMonthRecapBanner)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+                child: KodaTapScale(
+                  scale: 0.97,
+                  onTap: () {
+                    store.hapticMedium();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => KodaRecapScreen(store: store)),
+                    );
+                  },
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [p.lime.withValues(alpha: 0.24), p.surface2],
+                        ),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: p.lime.withValues(alpha: 0.45), width: 0.9),
+                      ),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: KodaDotMatrixAura(color: p.lime, height: 76, step: 7.5),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(color: p.lime, shape: BoxShape.circle),
+                                  child: Center(child: KodaVectorIcon(KodaIcon.play, size: 16, color: p.onLime)),
+                                ),
+                                const SizedBox(width: 11),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Итоги · ${store.currentRecapPeriod.monthLabel} готовы',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: KodaType.title(p.text, size: 14, weight: FontWeight.w700),
+                                      ),
+                                      Text(
+                                        'Смотреть KODA Recap со своим саундтреком',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: KodaType.caption(p.text2, size: 11.5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: store.dismissEndOfMonthRecapBanner,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(5),
+                                    child: KodaVectorIcon(KodaIcon.close, size: 14, color: p.text3),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
           // Active Jam Live Pill on Home
           if (store.inJam)
             SliverToBoxAdapter(
@@ -881,6 +965,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covA,
                     artistAvatarUrl: store.cachedArtistPic(primaryArt) ?? '',
                     tint: p.lime,
+                    dotMatrix: s.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(mode: KodaWaveMode.favorites, novelty: 0.14),
                       relaunch: true,
@@ -893,6 +978,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covB,
                     artistAvatarUrl: store.cachedArtistPic(secondArt) ?? '',
                     tint: const Color(0xFF7B9BFF),
+                    dotMatrix: s.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(mode: KodaWaveMode.discovery, novelty: 0.82),
                       relaunch: true,
@@ -905,6 +991,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covC,
                     artistAvatarUrl: '',
                     tint: const Color(0xFFA78BFA),
+                    dotMatrix: s.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(scenario: KodaWaveScenario.night),
                       relaunch: true,
@@ -917,6 +1004,7 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
                     coverUrl: covD,
                     artistAvatarUrl: '',
                     tint: const Color(0xFFFF6B4A),
+                    dotMatrix: s.dotMatrixMixes,
                     onTap: () => store.updateWaveConfig(
                       cfg.copyWith(scenario: KodaWaveScenario.drive),
                       relaunch: true,
@@ -973,10 +1061,94 @@ class _KodaHomeScreenState extends State<KodaHomeScreen> {
         ];
 
       case 'releases':
+        final radar = store.releaseRadar;
         final albums = store.currentChartBundle?.albums ?? const <KodaAlbum>[];
         final kodaRels = store.approvedReleases;
-        if (albums.isEmpty && kodaRels.isEmpty) return const [];
+        if (radar.isEmpty && albums.isEmpty && kodaRels.isEmpty) return const [];
         return [
+          if (radar.isNotEmpty) ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 26, 20, 12),
+                child: KodaSectionHeader(
+                  title: 'Радар новинок',
+                  actionLabel: 'Слушать',
+                  onAction: () => store.playTracks(
+                    radar.map((r) => r.track).toList(),
+                    0,
+                    contextLabel: 'Радар новинок',
+                  ),
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 204,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  itemCount: radar.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  itemBuilder: (_, idx) {
+                    final item = radar[idx];
+                    final tr = item.track;
+                    return KodaTapScale(
+                      scale: 0.96,
+                      onTap: () => store.playTracks(
+                        radar.map((r) => r.track).toList(),
+                        idx,
+                        contextLabel: 'Радар новинок',
+                      ),
+                      child: SizedBox(
+                        width: 142,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Stack(
+                              children: [
+                                KodaCoverArt(
+                                  url: tr.cover,
+                                  size: 142,
+                                  radius: 16,
+                                  fallbackArtist: tr.primaryArtist,
+                                  fallbackTitle: tr.title,
+                                ),
+                                Positioned(
+                                  top: 8,
+                                  left: 8,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                    decoration: BoxDecoration(
+                                      color: item.isFresh ? p.lime : Colors.black.withValues(alpha: 0.72),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: item.isFresh ? null : Border.all(color: Colors.white.withValues(alpha: 0.16), width: 0.6),
+                                    ),
+                                    child: Text(
+                                      item.badgeLabel,
+                                      style: KodaType.monoStyle(
+                                        item.isFresh ? p.onLime : Colors.white,
+                                        size: 9.5,
+                                        weight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(tr.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 13.5, weight: FontWeight.w700)),
+                            const SizedBox(height: 1),
+                            Text(tr.primaryArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text2, size: 12)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
           if (albums.isNotEmpty) ...[
             SliverToBoxAdapter(
               child: Padding(
@@ -1676,6 +1848,7 @@ class _EditorialPosterCard extends StatelessWidget {
   final String coverUrl;
   final String artistAvatarUrl;
   final Color tint;
+  final bool dotMatrix;
   final VoidCallback onTap;
 
   const _EditorialPosterCard({
@@ -1684,6 +1857,7 @@ class _EditorialPosterCard extends StatelessWidget {
     required this.coverUrl,
     required this.artistAvatarUrl,
     required this.tint,
+    this.dotMatrix = true,
     required this.onTap,
   });
 
@@ -1706,8 +1880,15 @@ class _EditorialPosterCard extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Atmospheric artwork backdrop or rich dark tint gradient
-              if (coverUrl.startsWith('http'))
+              // Dotify-style LED Dot-Matrix Halftone artwork OR classic full-bleed cover
+              if (dotMatrix)
+                KodaDotMatrixCover(
+                  imageUrl: coverUrl,
+                  fallbackTint: tint,
+                  dotStep: 6.8,
+                  borderRadius: 22,
+                )
+              else if (coverUrl.startsWith('http'))
                 CachedNetworkImage(
                   imageUrl: kodaResolveImageUrl(coverUrl),
                   httpHeaders: kKodaImageHeaders,

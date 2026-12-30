@@ -965,6 +965,16 @@ class KodaSettingsAppearanceScreen extends StatelessWidget {
                   ),
                 ),
                 Divider(height: 1, indent: 16, color: p.border),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: KodaSettingsSwitchRow(
+                    title: 'Миксы в стиле Dot-Matrix',
+                    subtitle: 'Точечный LED-эффект на обложках миксов «Для вас»',
+                    value: s.dotMatrixMixes,
+                    onChanged: (v) => store.updateSettings(s.copyWith(dotMatrixMixes: v)),
+                  ),
+                ),
+                Divider(height: 1, indent: 16, color: p.border),
                 KodaSettingsMenuTile(
                   title: 'Шрифт',
                   subtitle: 'Шрифт всего приложения',
@@ -1689,6 +1699,7 @@ class KodaSettingsMiniPlayerScreen extends StatelessWidget {
             : p.surface;
 
         final bgLabel = switch (s.miniPlayerBg) {
+          'dotmatrix' => 'Dot-Matrix LED',
           'tint' => 'Цвет обложки',
           'cover' => 'Сама обложка',
           _ => 'Стандартный',
@@ -1842,6 +1853,7 @@ class KodaSettingsMiniPlayerScreen extends StatelessWidget {
                     onHaptic: store.hapticSelection,
                     onSelect: (v) => store.updateSettings(s.copyWith(miniPlayerBg: v)),
                     options: const [
+                      KodaSheetOption(id: 'dotmatrix', title: 'Dot-Matrix LED'),
                       KodaSheetOption(id: 'standard', title: 'Стандартный'),
                       KodaSheetOption(id: 'tint', title: 'Цвет обложки'),
                       KodaSheetOption(id: 'cover', title: 'Сама обложка'),

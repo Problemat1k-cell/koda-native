@@ -1244,6 +1244,102 @@ class KodaApiClient {
     return const [];
   }
 
+  /// Smart Release Radar: fetches newest tracks/singles for the user's top artists
+  /// with real `releaseDate` parsing (highlighting fresh drops from the last 45 days).
+  Future<List<KodaReleaseRadarItem>> fetchArtistReleaseRadar(List<String> artistNames) async {
+    final cleanSeeds = artistNames.map((a) => a.trim()).where((a) => a.length >= 2).toSet().take(8).toList();
+    if (cleanSeeds.isEmpty) return const [];
+
+    final now = DateTime.now();
+    final nowMs = now.millisecondsSinceEpoch;
+    final cutoffFreshMs = nowMs - 45 * 86400000;
+
+    String formatBadge(int relMs) {
+      final diffDays = ((nowMs - relMs) / 86400000).floor();
+      if (diffDays <= 0) return 'Сегодня';
+      if (diffDays == 1) return 'Вчера';
+      if (diffDays < 7) return '$diffDays дн. назад';
+      if (diffDays < 14) return 'Неделю назад';
+      if (diffDays <= 45) return '${(diffDays / 7).floor()} нед. назад';
+      final dt = DateTime.fromMillisecondsSinceEpoch(relMs);
+      const mShort = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+      return '${dt.day} ${mShort[(dt.month - 1).clamp(0, 11).toInt()]}';
+    }
+
+    final batches = await Future.wait(cleanSeeds.map((seed) async {
+      final normSeed = KodaTrack.normalizeSearchText(seed);
+      final qEnc = Uri.encodeQueryComponent(seed);
+      final bases = <String>[
+        'https://itunes.apple.com',
+        if (KodaGateway.itunesBase != 'https://itunes.apple.com') KodaGateway.itunesBase,
+      ];
+      for (final base in bases) {
+        try {
+          final resp = await _http
+              .get(
+                Uri.parse('$base/search?term=$qEnc&entity=song&limit=15&country=RU'),
+                headers: base == 'https://itunes.apple.com' ? null : KodaGateway.clientHeaders,
+              )
+              .timeout(const Duration(seconds: 6));
+          if (resp.statusCode != 200) continue;
+          final d = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (d is! Map || d['results'] is! List) continue;
+          final found = <KodaReleaseRadarItem>[];
+          for (final item in d['results'] as List) {
+            if (item is! Map || item['trackName'] == null || item['artistName'] == null) continue;
+            final art = item['artistName'].toString().trim();
+            final normArt = KodaTrack.normalizeSearchText(art);
+            if (!normArt.contains(normSeed) && !normSeed.contains(normArt)) continue;
+            final relRaw = (item['releaseDate'] ?? '').toString();
+            final relDt = DateTime.tryParse(relRaw);
+            if (relDt == null) continue;
+            final relMs = relDt.millisecondsSinceEpoch;
+            if (relMs > nowMs + 86400000) continue;
+            final rawCov = (item['artworkUrl100'] ?? '').toString();
+            final cov = rawCov.startsWith('http') ? rawCov.replaceAll('100x100bb', '600x600bb') : '';
+            final dur = ((item['trackTimeMillis'] is num ? (item['trackTimeMillis'] as num).toDouble() : 180000) / 1000).round();
+            final tr = KodaTrack(
+              id: 'it_${item['trackId']}',
+              title: KodaTrack.cleanTitle(item['trackName'].toString()),
+              artist: art,
+              artists: KodaTrack.splitArtists(art),
+              album: (item['collectionName'] ?? '').toString(),
+              cover: cov,
+              duration: dur,
+              catalogDuration: dur,
+              genre: (item['primaryGenreName'] ?? '').toString(),
+              explicit: item['trackExplicitness'] == 'explicit',
+              provider: 'itunes',
+            );
+            found.add(KodaReleaseRadarItem(
+              track: tr,
+              releaseDateMs: relMs,
+              isFresh: relMs >= cutoffFreshMs,
+              badgeLabel: formatBadge(relMs),
+            ));
+          }
+          if (found.isNotEmpty) {
+            found.sort((a, b) => b.releaseDateMs.compareTo(a.releaseDateMs));
+            return found.take(2).toList();
+          }
+        } catch (_) {}
+      }
+      return const <KodaReleaseRadarItem>[];
+    }));
+
+    final merged = <KodaReleaseRadarItem>[];
+    final seenKeys = <String>{};
+    for (final batch in batches) {
+      for (final item in batch) {
+        if (seenKeys.add(item.track.trackKey)) {
+          merged.add(item);
+        }
+      }
+    }
+    merged.sort((a, b) => b.releaseDateMs.compareTo(a.releaseDateMs));
+    return merged.take(16).toList();
+  }
+
   Future<List<KodaTrack>> fetchCollectionTracks(List<String> seeds) async {
     final batches = await Future.wait(seeds.take(4).map((s) => searchItunesTracks(s, limit: 5)));
     final out = <KodaTrack>[];
@@ -1855,9 +1951,16 @@ class KodaApiClient {
       KodaHandoffSnapshot? handoff;
       if (data['profile'] is Map) {
         final pm = Map<String, dynamic>.from(data['profile'] as Map);
-        prof = KodaUserProfile.fromJson(pm);
         if (pm['taste_profile'] is Map) {
           final tp = Map<String, dynamic>.from(pm['taste_profile'] as Map);
+          if (tp['profile_custom'] is Map) {
+            final custom = Map<String, dynamic>.from(tp['profile_custom'] as Map);
+            for (final entry in custom.entries) {
+              if (pm[entry.key] == null || pm[entry.key].toString().isEmpty) {
+                pm[entry.key] = entry.value;
+              }
+            }
+          }
           if (tp['koda_cloud_state'] is Map) {
             cloudState = Map<String, dynamic>.from(tp['koda_cloud_state'] as Map);
           }
@@ -1865,6 +1968,7 @@ class KodaApiClient {
             handoff = KodaHandoffSnapshot.fromJson(Map<String, dynamic>.from(tp['handoff'] as Map));
           }
         }
+        prof = KodaUserProfile.fromJson(pm);
         if (pm['settings'] is Map) {
           final sm = Map<String, dynamic>.from(pm['settings'] as Map);
           sets = KodaSettings.fromJson(sm);

@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_icons.dart';
+import '../../../core/ui/koda_provider_icons.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../data/services/koda_gateway.dart';
 import '../../../data/models/koda_models.dart';
@@ -18,6 +19,7 @@ import '../../stats/screens/koda_stats_screen.dart';
 import '../../studio/screens/koda_artist_studio_screen.dart';
 import '../../taste/screens/koda_taste_screen.dart';
 import 'koda_friend_profile_screen.dart';
+import '../widgets/koda_profile_card_sheet.dart';
 import '../widgets/koda_profile_style.dart';
 import 'koda_profile_edit_screen.dart';
 
@@ -444,22 +446,14 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Container(
-                            width: 22,
-                            height: 22,
+                            width: 24,
+                            height: 24,
                             alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: p.onAccent.withValues(alpha: 0.16),
+                            decoration: const BoxDecoration(
+                              color: Colors.white,
                               shape: BoxShape.circle,
                             ),
-                            child: Text(
-                              'G',
-                              style: TextStyle(
-                                fontFamily: KodaType.display,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: p.onAccent,
-                              ),
-                            ),
+                            child: const KodaProviderIcon('google', size: 16),
                           ),
                           const SizedBox(width: 9),
                           Text('Войти через Google', style: KodaType.title(p.onAccent, size: 14.5, weight: FontWeight.w700)),
@@ -489,7 +483,7 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          KodaVectorIcon(KodaIcon.externalLink, size: 16, color: p.lime),
+                          const KodaProviderIcon('telegram', size: 18),
                           const SizedBox(width: 8),
                           Text('Открыть @koda_music_app_bot', style: KodaType.title(p.text, size: 14)),
                         ],
@@ -889,16 +883,23 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
               KodaTapScale(
                 scale: 0.90,
                 onTap: () {
-                  final link = 'https://koda-app-otv7.vercel.app/?profile=${prof.id}';
-                  Clipboard.setData(ClipboardData(text: '${prof.displayName} в KODA Music: $link'));
                   store.hapticLight();
-                  store.showToast('Ссылка на профиль скопирована');
+                  showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => KodaProfileCardSheet(store: store, profile: prof),
+                  );
                 },
                 child: Container(
                   width: 44,
                   height: 44,
-                  decoration: BoxDecoration(color: p.surface, shape: BoxShape.circle, border: Border.all(color: p.border, width: 0.8)),
-                  child: Center(child: KodaVectorIcon(KodaIcon.share, size: 18, color: p.text)),
+                  decoration: BoxDecoration(
+                    color: p.lime.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.lime.withValues(alpha: 0.42), width: 0.8),
+                  ),
+                  child: Center(child: KodaVectorIcon(KodaIcon.qrCode, size: 19, color: p.lime)),
                 ),
               ),
             ],

@@ -212,6 +212,101 @@ class _KodaProviderLogoPainter extends CustomPainter {
         canvas.drawPath(beam, noteFill);
         break;
 
+      case 'google':
+        // Official 4-color Google G mark inside a crisp white/translucent badge
+        final gRect = Rect.fromCircle(center: Offset(12.0 * s, 12.0 * s), radius: 7.4 * s);
+        final gStroke = 3.1 * s;
+        // Blue (right + bottom-right)
+        canvas.drawArc(
+          gRect,
+          -0.12,
+          1.08,
+          false,
+          Paint()
+            ..color = const Color(0xFF4285F4)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = gStroke
+            ..strokeCap = StrokeCap.butt,
+        );
+        // Green (bottom)
+        canvas.drawArc(
+          gRect,
+          0.92,
+          1.35,
+          false,
+          Paint()
+            ..color = const Color(0xFF34A853)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = gStroke
+            ..strokeCap = StrokeCap.butt,
+        );
+        // Yellow (left)
+        canvas.drawArc(
+          gRect,
+          2.24,
+          1.32,
+          false,
+          Paint()
+            ..color = const Color(0xFFFBBC05)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = gStroke
+            ..strokeCap = StrokeCap.butt,
+        );
+        // Red (top)
+        canvas.drawArc(
+          gRect,
+          3.52,
+          1.98,
+          false,
+          Paint()
+            ..color = const Color(0xFFEA4335)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = gStroke
+            ..strokeCap = StrokeCap.butt,
+        );
+        // Blue horizontal crossbar of G
+        canvas.drawLine(
+          Offset(12.2 * s, 12.0 * s),
+          Offset(19.6 * s, 12.0 * s),
+          Paint()
+            ..color = const Color(0xFF4285F4)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.9 * s
+            ..strokeCap = StrokeCap.round,
+        );
+        break;
+
+      case 'telegram':
+      case 'tg':
+        // Official Telegram #26A5E4 circular badge + sculpted white paper plane
+        canvas.drawCircle(
+          Offset(12.0 * s, 12.0 * s),
+          10.6 * s,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF37AEE2), Color(0xFF1E96C8)],
+            ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)),
+        );
+        final plane = Path()
+          ..moveTo(5.6 * s, 11.9 * s)
+          ..lineTo(16.9 * s, 7.5 * s)
+          ..quadraticBezierTo(17.8 * s, 7.1 * s, 17.6 * s, 8.2 * s)
+          ..lineTo(15.7 * s, 16.9 * s)
+          ..quadraticBezierTo(15.5 * s, 17.7 * s, 14.7 * s, 17.3 * s)
+          ..lineTo(11.3 * s, 14.8 * s)
+          ..lineTo(9.7 * s, 16.3 * s)
+          ..quadraticBezierTo(9.4 * s, 16.6 * s, 9.3 * s, 16.1 * s)
+          ..lineTo(9.5 * s, 13.4 * s)
+          ..lineTo(15.0 * s, 9.2 * s)
+          ..lineTo(8.3 * s, 12.9 * s)
+          ..lineTo(5.7 * s, 12.3 * s)
+          ..quadraticBezierTo(5.2 * s, 12.1 * s, 5.6 * s, 11.9 * s)
+          ..close();
+        canvas.drawPath(plane, Paint()..color = Colors.white);
+        break;
+
       default:
         // Hybrid / All platforms: sleek dark circle with KODA #C5FB06 multi-wave spark
         canvas.drawCircle(

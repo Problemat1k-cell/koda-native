@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_icons.dart';
+import '../../../core/ui/koda_provider_icons.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../state/koda_store.dart';
 import '../../admin/screens/koda_admin_screen.dart';
@@ -40,6 +41,48 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
   void _push(Widget screen) {
     widget.store.hapticLight();
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+  }
+
+  Widget _brandLinkBadge({
+    required KodaPalette p,
+    required String providerId,
+    required String label,
+    required bool linked,
+    VoidCallback? onTap,
+  }) {
+    final child = Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 11),
+      decoration: BoxDecoration(
+        color: linked ? p.lime.withValues(alpha: 0.14) : p.surface2,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: linked ? p.lime.withValues(alpha: 0.45) : p.borderHi,
+          width: 0.85,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          KodaProviderIcon(providerId, size: 17),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: KodaType.caption(linked ? p.text : p.text2, size: 12, weight: FontWeight.w700),
+            ),
+          ),
+          if (linked) ...[
+            const SizedBox(width: 6),
+            KodaVectorIcon(KodaIcon.check, size: 12.5, color: p.lime, strokeWidth: 2.3),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return child;
+    return KodaTapScale(scale: 0.94, onTap: onTap, child: child);
   }
 
   void _openLinkTelegramSheet(BuildContext context, KodaPalette p) {
@@ -307,29 +350,22 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                     runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (store.linkedTelegram)
-                        KodaPill(label: 'Telegram привязан', height: 30, active: true, limeActive: true)
-                      else
-                        KodaPill(
-                          label: 'Привязать Telegram',
-                          icon: KodaIcon.bolt,
-                          height: 30,
-                          onTap: () => _openLinkTelegramSheet(ctx, p),
-                        ),
-                      if (store.linkedGoogle)
-                        KodaPill(
-                          label: store.linkedGoogleEmail.isNotEmpty ? 'Google · ${store.linkedGoogleEmail}' : 'Google привязан',
-                          height: 30,
-                          active: true,
-                          limeActive: true,
-                        )
-                      else
-                        KodaPill(
-                          label: 'Привязать Google',
-                          icon: KodaIcon.globe,
-                          height: 30,
-                          onTap: store.startLinkGoogle,
-                        ),
+                      _brandLinkBadge(
+                        p: p,
+                        providerId: 'telegram',
+                        label: store.linkedTelegram ? 'Telegram привязан' : 'Привязать Telegram',
+                        linked: store.linkedTelegram,
+                        onTap: store.linkedTelegram ? null : () => _openLinkTelegramSheet(ctx, p),
+                      ),
+                      _brandLinkBadge(
+                        p: p,
+                        providerId: 'google',
+                        label: store.linkedGoogle
+                            ? (store.linkedGoogleEmail.isNotEmpty ? store.linkedGoogleEmail : 'Google привязан')
+                            : 'Привязать Google',
+                        linked: store.linkedGoogle,
+                        onTap: store.linkedGoogle ? null : store.startLinkGoogle,
+                      ),
                     ],
                   ),
                 ],
@@ -489,7 +525,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Text(
-                  'KODA 6.0.0',
+                  'KODA 6.2.0',
                   style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8),
                 ),
               ),
