@@ -9,6 +9,7 @@ import '../core/theme/koda_theme.dart';
 import '../core/ui/koda_artwork.dart';
 import '../core/ui/koda_icons.dart';
 import '../core/ui/koda_splash.dart';
+import '../data/models/koda_models.dart';
 import '../features/artist/screens/koda_artist_screen.dart';
 import '../features/library/screens/koda_playlist_screen.dart';
 import '../features/profile/screens/koda_friend_profile_screen.dart';
@@ -315,7 +316,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
       final placeholder = KodaFriend(tgId: id, displayName: 'Профиль KODA');
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => KodaFriendProfileScreen(store: store, friend: placeholder, onOpenArtist: _openArtist),
+          builder: (_) => KodaFriendProfileScreen(store: store, initialFriend: placeholder, onOpenArtist: _openArtist),
         ),
       );
       return;
