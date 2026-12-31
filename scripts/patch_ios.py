@@ -1573,9 +1573,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.6.0</string>
+    <string>6.7.0</string>
     <key>CFBundleVersion</key>
-    <string>660</string>
+    <string>670</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

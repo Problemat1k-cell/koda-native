@@ -276,23 +276,11 @@ class KodaSettingsIconBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = KodaPalette.of(context);
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            color.withValues(alpha: p.isLight ? 0.22 : 0.24),
-            color.withValues(alpha: p.isLight ? 0.10 : 0.10),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(size * 0.30),
-        border: Border.all(color: color.withValues(alpha: p.isLight ? 0.36 : 0.38), width: 0.85),
-      ),
+    return SizedBox(
+      width: size * 0.78,
+      height: size * 0.78,
       child: Center(
-        child: KodaVectorIcon(icon, size: size * 0.54, color: color, strokeWidth: 2.0),
+        child: KodaVectorIcon(icon, size: (size * 0.62).clamp(16.0, 20.5).toDouble(), color: p.text2, strokeWidth: 1.85),
       ),
     );
   }
@@ -687,7 +675,7 @@ class KodaSettingsSliderRow extends StatelessWidget {
             KodaSettingsIconBadge(icon: resolvedIcon, color: resolvedColor, size: 26),
             const SizedBox(width: 9),
             Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 14.5, weight: FontWeight.w600))),
-            Text(valueLabel, style: KodaType.monoStyle(resolvedColor, size: 12, weight: FontWeight.w700)),
+            Text(valueLabel, style: KodaType.monoStyle(p.lime, size: 12, weight: FontWeight.w700)),
           ],
         ),
         SliderTheme(

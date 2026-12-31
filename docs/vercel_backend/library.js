@@ -1,4 +1,4 @@
-// KODA Library API v2.0 · KODA v6.6.0 (Custom Stickers, Animated GIFs, Reactions, Voice STT & Chat Themes)
+// KODA Library API v2.0 · KODA v6.7.0 (Friend Requests & Notifications, Curated Animated Stickers & GIFs, Redesigned UI)
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
@@ -1387,6 +1387,8 @@ export default async function handler(req, res) {
         favorite_artists: targetFavArtists,
         playlists,
         is_friend: myFriendIds.includes(targetId),
+        request_sent: Array.isArray(myTp.outgoing_friend_requests) && myTp.outgoing_friend_requests.map(Number).includes(targetId),
+        request_received: Array.isArray(myTp.incoming_friend_requests) && myTp.incoming_friend_requests.some(r => Number(r?.tg_id || r) === targetId),
         taste_match: (hideLikes && hideFavArtists) ? null : calcTasteMatch(myLikes, myFavArtists, targetLikes, targetFavArtists)
       });
     }
@@ -1515,15 +1517,15 @@ export default async function handler(req, res) {
           }
         } catch {}
 
-        // Fallback to Giphy beta/configured key if Tenor returned empty
-        if (!items.length) {
-          const giphyKey = String(process.env.GIPHY_API_KEY || 'dc6zaTOxFJmzC').trim();
+        // Fallback 1: Giphy API if configured
+        if (!items.length && process.env.GIPHY_API_KEY) {
+          const giphyKey = String(process.env.GIPHY_API_KEY).trim();
           try {
             const kindPath = stickersOnly ? 'stickers' : 'gifs';
             const gUrl = q
               ? `https://api.giphy.com/v1/${kindPath}/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(q)}&limit=${limit}&lang=ru`
               : `https://api.giphy.com/v1/${kindPath}/trending?api_key=${encodeURIComponent(giphyKey)}&limit=${limit}`;
-            const gr = await fetch(gUrl, { headers: { 'User-Agent': 'KODA-Music/6.6' } });
+            const gr = await fetch(gUrl, { headers: { 'User-Agent': 'KODA-Music/6.7' } });
             if (gr.ok) {
               const gd = await gr.json();
               for (const it of (Array.isArray(gd?.data) ? gd.data : [])) {
@@ -1541,6 +1543,54 @@ export default async function handler(req, res) {
                 }
               }
             }
+          } catch {}
+        }
+
+        // Fallback 2: Free keyless open GIF reaction APIs (nekos.best) so GIF tab NEVER fails empty!
+        if (!items.length && !stickersOnly) {
+          const lowQ = q.toLowerCase();
+          const catMap = [
+            { keys: ['привет', 'хай', 'hi', 'hello', 'wave'], cat: 'wave' },
+            { keys: ['смех', 'хаха', 'лол', 'lol', 'laugh', 'угар'], cat: 'laugh' },
+            { keys: ['танц', 'dance', 'вайб', 'музык', 'кач', 'vibe'], cat: 'dance' },
+            { keys: ['обним', 'hug', 'любов', 'love', 'сердц'], cat: 'hug' },
+            { keys: ['плач', 'груст', 'cry', 'sad'], cat: 'cry' },
+            { keys: ['счаст', 'радост', 'happy', 'ура', 'кайф'], cat: 'happy' },
+            { keys: ['подмиг', 'wink', 'улыб', 'smile'], cat: 'smile' },
+            { keys: ['сплю', 'сон', 'sleep', 'ночь', 'спок'], cat: 'sleep' },
+            { keys: ['шок', 'ого', 'wow', 'what', 'удив'], cat: 'blush' },
+            { keys: ['злой', 'бесит', 'angry', 'mad'], cat: 'pout' },
+            { keys: ['дай пять', 'highfive', 'бро', 'крут'], cat: 'highfive' },
+            { keys: ['дума', 'хм', 'think'], cat: 'think' }
+          ];
+          let chosenCats = ['dance', 'laugh', 'happy', 'wave', 'highfive', 'smile'];
+          if (lowQ) {
+            const matched = catMap.filter(c => c.keys.some(k => lowQ.includes(k))).map(c => c.cat);
+            if (matched.length) chosenCats = matched.slice(0, 2);
+          }
+          try {
+            const perCat = Math.max(3, Math.ceil(limit / chosenCats.length));
+            const fetched = await Promise.all(
+              chosenCats.slice(0, 4).map(async cat => {
+                try {
+                  const nr = await fetch(`https://nekos.best/api/v2/${cat}?amount=${Math.min(10, perCat)}`, {
+                    headers: { 'User-Agent': 'KODA-Music/6.7' }
+                  });
+                  if (!nr.ok) return [];
+                  const nd = await nr.json();
+                  return (Array.isArray(nd?.results) ? nd.results : []).map((r, idx) => ({
+                    id: `nb_${cat}_${idx}_${Date.now()}`,
+                    title: String(r?.anime_name || cat).slice(0, 64),
+                    url: sanitizeSafeUrl(r?.url || '', 600),
+                    preview_url: sanitizeSafeUrl(r?.url || '', 600),
+                    is_sticker: false
+                  })).filter(x => x.url);
+                } catch {
+                  return [];
+                }
+              })
+            );
+            for (const arr of fetched) items.push(...arr);
           } catch {}
         }
 
@@ -1788,6 +1838,10 @@ export default async function handler(req, res) {
       const savedIds = Array.isArray(tasteProfile.saved_playlist_ids) ? tasteProfile.saved_playlist_ids : [];
       const favoriteArtists = Array.isArray(tasteProfile.favorite_artists) ? tasteProfile.favorite_artists : [];
       const friendIds = Array.isArray(tasteProfile.friend_ids) ? tasteProfile.friend_ids : [];
+      const rawIncomingReqs = Array.isArray(tasteProfile.incoming_friend_requests) ? tasteProfile.incoming_friend_requests : [];
+      const incomingReqIds = [...new Set(rawIncomingReqs.map(r => Number(typeof r === 'object' ? r?.tg_id : r)).filter(id => id > 0 && !friendIds.map(Number).includes(id)))];
+      const outgoingReqIds = [...new Set((Array.isArray(tasteProfile.outgoing_friend_requests) ? tasteProfile.outgoing_friend_requests : []).map(Number).filter(id => id > 0 && !friendIds.map(Number).includes(id)))];
+      const notifications = (Array.isArray(tasteProfile.notifications) ? tasteProfile.notifications : []).slice(0, 40);
       const artistVerification = tasteProfile.artist_verification || null;
 
       const myReleases = sys.releases
@@ -1798,7 +1852,7 @@ export default async function handler(req, res) {
         .map(formatPublicRelease)
         .slice(0, 60);
 
-      const [savedPlaylists, friends] = await Promise.all([
+      const [savedPlaylists, friends, incomingRequestUsers] = await Promise.all([
         (async () => {
           if (!savedIds.length) return [];
           const { data: savedRows } = await supabase.from('koda_playlists').select('*').in('id', savedIds);
@@ -1806,7 +1860,8 @@ export default async function handler(req, res) {
           const byId = Object.fromEntries(enriched.map(p => [p.id, p]));
           return savedIds.map(id => byId[id]).filter(Boolean);
         })(),
-        fetchFriendsByIds(supabase, friendIds)
+        fetchFriendsByIds(supabase, friendIds),
+        fetchFriendsByIds(supabase, incomingReqIds)
       ]);
 
       const linkedGoogleInfo = tasteProfile.linked_google && typeof tasteProfile.linked_google === 'object'
@@ -1861,7 +1916,13 @@ export default async function handler(req, res) {
         saved_playlists: savedPlaylists,
         community_playlists: communityPlaylists,
         favorite_artists: favoriteArtists,
-        friends
+        friends,
+        incoming_friend_requests: incomingRequestUsers.map(u => {
+          const meta = rawIncomingReqs.find(r => Number(typeof r === 'object' ? r?.tg_id : r) === u.tg_id);
+          return { ...u, created_at: Number((typeof meta === 'object' ? meta?.created_at : 0) || Date.now()) };
+        }),
+        outgoing_friend_requests: outgoingReqIds,
+        notifications
       });
     }
 
@@ -2824,27 +2885,173 @@ export default async function handler(req, res) {
         if (!Number.isFinite(friendTgId) || friendTgId <= 0 || friendTgId === tgId) {
           return res.status(400).json({ error: 'Invalid friend_tg_id' });
         }
-        const { data: userRow } = await supabase
-          .from('koda_users')
-          .select('taste_profile')
-          .eq('tg_id', tgId)
-          .maybeSingle();
-        const tp = userRow?.taste_profile || {};
-        let ids = Array.isArray(tp.friend_ids) ? tp.friend_ids.map(Number) : [];
-        const add = payload?.add !== undefined ? Boolean(payload.add) : !ids.includes(friendTgId);
-        if (add) {
-          ids = [friendTgId, ...ids.filter(x => x !== friendTgId)].slice(0, 100);
+        const [{ data: myRow }, { data: targetRow }] = await Promise.all([
+          supabase.from('koda_users').select('display_name, username, avatar_url, taste_profile').eq('tg_id', tgId).maybeSingle(),
+          supabase.from('koda_users').select('display_name, username, avatar_url, taste_profile').eq('tg_id', friendTgId).maybeSingle()
+        ]);
+        if (!targetRow) return res.status(404).json({ error: 'Пользователь не найден' });
+
+        const myTp = myRow?.taste_profile || {};
+        const targetTp = targetRow?.taste_profile || {};
+        let myIds = Array.isArray(myTp.friend_ids) ? myTp.friend_ids.map(Number) : [];
+        let targetIds = Array.isArray(targetTp.friend_ids) ? targetTp.friend_ids.map(Number) : [];
+        let myIncoming = Array.isArray(myTp.incoming_friend_requests) ? [...myTp.incoming_friend_requests] : [];
+        let myOutgoing = Array.isArray(myTp.outgoing_friend_requests) ? myTp.outgoing_friend_requests.map(Number) : [];
+        let targetIncoming = Array.isArray(targetTp.incoming_friend_requests) ? [...targetTp.incoming_friend_requests] : [];
+        let targetOutgoing = Array.isArray(targetTp.outgoing_friend_requests) ? targetTp.outgoing_friend_requests.map(Number) : [];
+        let targetNotifs = Array.isArray(targetTp.notifications) ? [...targetTp.notifications] : [];
+
+        const myName = myRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель KODA';
+        const myAvatar = myRow?.avatar_url || tgUser.photo_url || '';
+        const alreadyFriend = myIds.includes(friendTgId);
+        const wantAdd = payload?.add !== undefined ? Boolean(payload.add) : !alreadyFriend;
+        let status = 'removed';
+
+        if (!wantAdd) {
+          // Remove friendship or cancel outgoing request (+ clean up pending request notification)
+          myIds = myIds.filter(x => x !== friendTgId);
+          targetIds = targetIds.filter(x => x !== tgId);
+          myOutgoing = myOutgoing.filter(x => x !== friendTgId);
+          targetIncoming = targetIncoming.filter(r => Number(typeof r === 'object' ? r?.tg_id : r) !== tgId);
+          targetNotifs = targetNotifs.filter(n => !(n && n.type === 'friend_request' && Number(n.from_tg_id) === tgId));
+          status = 'removed';
+        } else if (myIncoming.some(r => Number(typeof r === 'object' ? r?.tg_id : r) === friendTgId)) {
+          // Mutual request! Immediately accept & make both friends
+          myIncoming = myIncoming.filter(r => Number(typeof r === 'object' ? r?.tg_id : r) !== friendTgId);
+          myOutgoing = myOutgoing.filter(x => x !== friendTgId);
+          targetOutgoing = targetOutgoing.filter(x => x !== tgId);
+          targetIncoming = targetIncoming.filter(r => Number(typeof r === 'object' ? r?.tg_id : r) !== tgId);
+          myIds = [friendTgId, ...myIds.filter(x => x !== friendTgId)].slice(0, 100);
+          targetIds = [tgId, ...targetIds.filter(x => x !== tgId)].slice(0, 100);
+          targetNotifs = [{
+            id: `nf_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+            type: 'friend_accepted',
+            from_tg_id: tgId,
+            from_name: String(myName).slice(0, 48),
+            from_avatar: String(myAvatar).slice(0, 400),
+            text: `${myName} принял(а) вашу заявку в друзья`,
+            read: false,
+            created_at: Date.now()
+          }, ...targetNotifs].slice(0, 40);
+          status = 'friends';
+        } else if (!alreadyFriend) {
+          // Send new friend request!
+          if (!myOutgoing.includes(friendTgId)) myOutgoing = [friendTgId, ...myOutgoing].slice(0, 60);
+          if (!targetIncoming.some(r => Number(typeof r === 'object' ? r?.tg_id : r) === tgId)) {
+            targetIncoming = [{ tg_id: tgId, created_at: Date.now() }, ...targetIncoming].slice(0, 60);
+          }
+          targetNotifs = [{
+            id: `nf_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+            type: 'friend_request',
+            from_tg_id: tgId,
+            from_name: String(myName).slice(0, 48),
+            from_avatar: String(myAvatar).slice(0, 400),
+            text: `${myName} хочет добавить вас в друзья`,
+            read: false,
+            created_at: Date.now()
+          }, ...targetNotifs.filter(n => !(n && n.type === 'friend_request' && Number(n.from_tg_id) === tgId))].slice(0, 40);
+          status = 'pending';
         } else {
-          ids = ids.filter(x => x !== friendTgId);
+          status = 'friends';
         }
-        await supabase.from('koda_users')
-          .update({
-            taste_profile: { ...tp, friend_ids: ids },
+
+        await Promise.all([
+          supabase.from('koda_users').update({
+            taste_profile: { ...myTp, friend_ids: myIds, incoming_friend_requests: myIncoming, outgoing_friend_requests: myOutgoing },
             updated_at: new Date().toISOString()
-          })
-          .eq('tg_id', tgId);
-        const friends = await fetchFriendsByIds(supabase, ids);
-        return res.status(200).json({ ok: true, is_friend: add, friends });
+          }).eq('tg_id', tgId),
+          supabase.from('koda_users').update({
+            taste_profile: { ...targetTp, friend_ids: targetIds, incoming_friend_requests: targetIncoming, outgoing_friend_requests: targetOutgoing, notifications: targetNotifs },
+            updated_at: new Date().toISOString()
+          }).eq('tg_id', friendTgId)
+        ]);
+
+        const [friends, incUsers] = await Promise.all([
+          fetchFriendsByIds(supabase, myIds),
+          fetchFriendsByIds(supabase, myIncoming.map(r => Number(typeof r === 'object' ? r?.tg_id : r)))
+        ]);
+        return res.status(200).json({
+          ok: true,
+          status,
+          is_friend: status === 'friends',
+          friends,
+          outgoing_friend_requests: myOutgoing,
+          incoming_friend_requests: incUsers.map(u => ({ ...u, created_at: Date.now() }))
+        });
+      }
+
+      if (action === 'respond_friend_request') {
+        const reqTgId = Number(payload?.requester_tg_id || 0);
+        const accept = payload?.decision === 'accept';
+        if (!Number.isFinite(reqTgId) || reqTgId <= 0 || reqTgId === tgId) {
+          return res.status(400).json({ ok: false, error: 'Некорректная заявка' });
+        }
+        const [{ data: myRow }, { data: reqRow }] = await Promise.all([
+          supabase.from('koda_users').select('display_name, avatar_url, taste_profile').eq('tg_id', tgId).maybeSingle(),
+          supabase.from('koda_users').select('display_name, avatar_url, taste_profile').eq('tg_id', reqTgId).maybeSingle()
+        ]);
+        const myTp = myRow?.taste_profile || {};
+        const reqTp = reqRow?.taste_profile || {};
+        let myIds = Array.isArray(myTp.friend_ids) ? myTp.friend_ids.map(Number) : [];
+        let reqIds = Array.isArray(reqTp.friend_ids) ? reqTp.friend_ids.map(Number) : [];
+        const myIncoming = (Array.isArray(myTp.incoming_friend_requests) ? myTp.incoming_friend_requests : [])
+          .filter(r => Number(typeof r === 'object' ? r?.tg_id : r) !== reqTgId);
+        const reqOutgoing = (Array.isArray(reqTp.outgoing_friend_requests) ? reqTp.outgoing_friend_requests.map(Number) : [])
+          .filter(x => x !== tgId);
+        const myNotifs = (Array.isArray(myTp.notifications) ? myTp.notifications : [])
+          .filter(n => !(n && n.type === 'friend_request' && Number(n.from_tg_id) === reqTgId));
+        let reqNotifs = Array.isArray(reqTp.notifications) ? [...reqTp.notifications] : [];
+
+        if (accept) {
+          const myName = myRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель KODA';
+          const myAvatar = myRow?.avatar_url || tgUser.photo_url || '';
+          myIds = [reqTgId, ...myIds.filter(x => x !== reqTgId)].slice(0, 100);
+          reqIds = [tgId, ...reqIds.filter(x => x !== tgId)].slice(0, 100);
+          reqNotifs = [{
+            id: `nf_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+            type: 'friend_accepted',
+            from_tg_id: tgId,
+            from_name: String(myName).slice(0, 48),
+            from_avatar: String(myAvatar).slice(0, 400),
+            text: `${myName} принял(а) вашу заявку в друзья`,
+            read: false,
+            created_at: Date.now()
+          }, ...reqNotifs].slice(0, 40);
+        }
+
+        await Promise.all([
+          supabase.from('koda_users').update({
+            taste_profile: { ...myTp, friend_ids: myIds, incoming_friend_requests: myIncoming, notifications: myNotifs },
+            updated_at: new Date().toISOString()
+          }).eq('tg_id', tgId),
+          reqRow ? supabase.from('koda_users').update({
+            taste_profile: { ...reqTp, friend_ids: reqIds, outgoing_friend_requests: reqOutgoing, notifications: reqNotifs },
+            updated_at: new Date().toISOString()
+          }).eq('tg_id', reqTgId) : Promise.resolve()
+        ]);
+
+        const [friends, incUsers] = await Promise.all([
+          fetchFriendsByIds(supabase, myIds),
+          fetchFriendsByIds(supabase, myIncoming.map(r => Number(typeof r === 'object' ? r?.tg_id : r)))
+        ]);
+        return res.status(200).json({
+          ok: true,
+          accepted: accept,
+          friends,
+          incoming_friend_requests: incUsers.map(u => ({ ...u, created_at: Date.now() })),
+          notifications: myNotifs
+        });
+      }
+
+      if (action === 'notifications_read') {
+        const { data: myRow } = await supabase.from('koda_users').select('taste_profile').eq('tg_id', tgId).maybeSingle();
+        const myTp = myRow?.taste_profile || {};
+        const nextNotifs = (Array.isArray(myTp.notifications) ? myTp.notifications : []).map(n => (n ? { ...n, read: true } : n));
+        await supabase.from('koda_users').update({
+          taste_profile: { ...myTp, notifications: nextNotifs },
+          updated_at: new Date().toISOString()
+        }).eq('tg_id', tgId);
+        return res.status(200).json({ ok: true, notifications: nextNotifs });
       }
 
       /* ==================== KODA FOR ARTISTS: VERIFICATION & TRACK UPLOAD ==================== */

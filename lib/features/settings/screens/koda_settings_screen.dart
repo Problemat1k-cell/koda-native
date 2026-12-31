@@ -383,7 +383,6 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               children: [
                 KodaSettingsMenuTile(
                   icon: KodaIcon.shield,
-                  iconColor: const Color(0xFF38BDF8),
                   title: 'Приватность',
                   valueText: s.privateSession ? 'Инкогнито' : null,
                   onTap: () => _push(KodaSettingsPrivacyScreen(store: store)),
@@ -391,21 +390,18 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.sparkles,
-                  iconColor: const Color(0xFFA78BFA),
                   title: 'Вкус',
                   onTap: () => _push(KodaTasteScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.chartBar,
-                  iconColor: const Color(0xFFC5FB06),
                   title: 'Статистика и итоги',
                   onTap: () => _push(KodaStatsScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.users,
-                  iconColor: const Color(0xFFFF4D8D),
                   title: 'Сообщество и чаты',
                   onTap: () => _push(KodaCommunityScreen(store: store)),
                 ),
@@ -422,21 +418,18 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               children: [
                 KodaSettingsMenuTile(
                   icon: KodaIcon.settings,
-                  iconColor: const Color(0xFF94A3B8),
                   title: 'Основные',
                   onTap: () => _push(KodaSettingsGeneralScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.headphones,
-                  iconColor: const Color(0xFF10B981),
                   title: 'Аудио',
                   onTap: () => _push(KodaSettingsAudioScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.download,
-                  iconColor: const Color(0xFFF59E0B),
                   title: 'Кэш',
                   valueText: store.offline.formattedSize(),
                   onTap: () => _push(KodaSettingsCacheScreen(store: store)),
@@ -444,7 +437,6 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.proxy,
-                  iconColor: const Color(0xFF0EA5E9),
                   title: 'Сеть и VLESS',
                   valueText: s.localProxyHost.isNotEmpty
                       ? 'Локальный'
@@ -456,7 +448,6 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.refresh,
-                  iconColor: const Color(0xFF84CC16),
                   title: 'Обновления',
                   valueText: store.checkingUpdate
                       ? 'Проверка...'
@@ -483,7 +474,6 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               children: [
                 KodaSettingsMenuTile(
                   icon: KodaIcon.palette,
-                  iconColor: const Color(0xFFFB7185),
                   title: 'Вид и цвета',
                   valueText: '$presetLabel · $accentLabel',
                   onTap: () => _push(KodaSettingsAppearanceScreen(store: store)),
@@ -491,7 +481,6 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.home,
-                  iconColor: const Color(0xFF6366F1),
                   title: 'Главная',
                   valueText: '${s.homeSections.length} блоков',
                   onTap: () => _push(KodaSettingsHomeScreen(store: store)),
@@ -499,35 +488,30 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.vinyl,
-                  iconColor: const Color(0xFFFF7A2F),
                   title: 'Плеер',
                   onTap: () => _push(KodaSettingsPlayerScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.lyrics,
-                  iconColor: const Color(0xFFC084FC),
                   title: 'Текст песни',
                   onTap: () => _push(KodaSettingsLyricsScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.layers,
-                  iconColor: const Color(0xFF14B8A6),
                   title: 'Мини-плеер',
                   onTap: () => _push(KodaSettingsMiniPlayerScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.gesture,
-                  iconColor: const Color(0xFFFBBF24),
                   title: 'Жесты',
                   onTap: () => _push(KodaSettingsGesturesScreen(store: store)),
                 ),
                 Divider(height: 1, indent: 50, color: p.border),
                 KodaSettingsMenuTile(
                   icon: KodaIcon.customize,
-                  iconColor: const Color(0xFFE879F9),
                   title: 'Кастомизация',
                   valueText: hasCustomMedia ? 'Активно' : null,
                   onTap: () => _push(KodaSettingsCustomizationScreen(store: store)),
@@ -545,7 +529,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Text(
-                  'KODA 6.6.0',
+                  'KODA 6.7.0',
                   style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8),
                 ),
               ),

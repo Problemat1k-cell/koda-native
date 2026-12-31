@@ -40,6 +40,9 @@ typedef KodaCloudLibraryData = ({
   List<KodaArtist> favoriteArtists,
   List<KodaPlaylist> communityPlaylists,
   List<KodaFriend> friends,
+  List<KodaFriendRequest> incomingFriendRequests,
+  List<int> outgoingFriendRequests,
+  List<KodaNotificationItem> notifications,
 });
 
 class KodaApiClient {
@@ -2071,6 +2074,16 @@ class KodaApiClient {
           : (profId > 0 && profId < 900000000000);
       final linkedGoogleEmail = (linkedMap['google_email'] ?? '').toString();
 
+      final incReqs = (data['incoming_friend_requests'] is List)
+          ? (data['incoming_friend_requests'] as List).whereType<Map>().map((m) => KodaFriendRequest.fromJson(Map<String, dynamic>.from(m))).toList()
+          : const <KodaFriendRequest>[];
+      final outReqs = (data['outgoing_friend_requests'] is List)
+          ? (data['outgoing_friend_requests'] as List).whereType<num>().map((n) => n.toInt()).toList()
+          : const <int>[];
+      final notifs = (data['notifications'] is List)
+          ? (data['notifications'] as List).whereType<Map>().map((m) => KodaNotificationItem.fromJson(Map<String, dynamic>.from(m))).toList()
+          : const <KodaNotificationItem>[];
+
       return (
         isAdmin: data['is_admin'] == true,
         linkedGoogle: linkedGoogle,
@@ -2088,6 +2101,9 @@ class KodaApiClient {
         favoriteArtists: favArts,
         communityPlaylists: commPls,
         friends: friends,
+        incomingFriendRequests: incReqs,
+        outgoingFriendRequests: outReqs,
+        notifications: notifs,
       );
     } catch (_) {
       return null;
@@ -2166,8 +2182,14 @@ class KodaApiClient {
     }
   }
 
-  Future<({bool ok, bool isFriend, List<KodaFriend> friends})> toggleFriend(String token, int friendTgId, {bool? add}) async {
-    if (token.isEmpty) return (ok: false, isFriend: false, friends: const <KodaFriend>[]);
+  Future<({bool ok, String status, bool isFriend, List<KodaFriend> friends, List<int> outgoingRequests, List<KodaFriendRequest> incomingRequests})> toggleFriend(
+    String token,
+    int friendTgId, {
+    bool? add,
+  }) async {
+    if (token.isEmpty) {
+      return (ok: false, status: 'error', isFriend: false, friends: const <KodaFriend>[], outgoingRequests: const <int>[], incomingRequests: const <KodaFriendRequest>[]);
+    }
     try {
       final resp = await _http
           .post(
@@ -2181,10 +2203,77 @@ class KodaApiClient {
         final list = (d['friends'] is List)
             ? (d['friends'] as List).whereType<Map>().map((m) => KodaFriend.fromJson(Map<String, dynamic>.from(m))).toList()
             : const <KodaFriend>[];
-        return (ok: true, isFriend: d['is_friend'] == true, friends: list);
+        final outReqs = (d['outgoing_friend_requests'] is List)
+            ? (d['outgoing_friend_requests'] as List).whereType<num>().map((n) => n.toInt()).toList()
+            : const <int>[];
+        final incReqs = (d['incoming_friend_requests'] is List)
+            ? (d['incoming_friend_requests'] as List).whereType<Map>().map((m) => KodaFriendRequest.fromJson(Map<String, dynamic>.from(m))).toList()
+            : const <KodaFriendRequest>[];
+        return (
+          ok: true,
+          status: (d['status'] ?? (d['is_friend'] == true ? 'friends' : 'removed')).toString(),
+          isFriend: d['is_friend'] == true,
+          friends: list,
+          outgoingRequests: outReqs,
+          incomingRequests: incReqs,
+        );
       }
     } catch (_) {}
-    return (ok: false, isFriend: false, friends: const <KodaFriend>[]);
+    return (ok: false, status: 'error', isFriend: false, friends: const <KodaFriend>[], outgoingRequests: const <int>[], incomingRequests: const <KodaFriendRequest>[]);
+  }
+
+  Future<({bool ok, List<KodaFriend> friends, List<KodaFriendRequest> incomingRequests, List<KodaNotificationItem> notifications})> respondFriendRequest(
+    String token,
+    int requesterTgId, {
+    required bool accept,
+  }) async {
+    if (token.isEmpty) {
+      return (ok: false, friends: const <KodaFriend>[], incomingRequests: const <KodaFriendRequest>[], notifications: const <KodaNotificationItem>[]);
+    }
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'respond_friend_request',
+              'payload': {'requester_tg_id': requesterTgId, 'decision': accept ? 'accept' : 'decline'},
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true) {
+        final frs = (d['friends'] is List)
+            ? (d['friends'] as List).whereType<Map>().map((m) => KodaFriend.fromJson(Map<String, dynamic>.from(m))).toList()
+            : const <KodaFriend>[];
+        final inc = (d['incoming_friend_requests'] is List)
+            ? (d['incoming_friend_requests'] as List).whereType<Map>().map((m) => KodaFriendRequest.fromJson(Map<String, dynamic>.from(m))).toList()
+            : const <KodaFriendRequest>[];
+        final notifs = (d['notifications'] is List)
+            ? (d['notifications'] as List).whereType<Map>().map((m) => KodaNotificationItem.fromJson(Map<String, dynamic>.from(m))).toList()
+            : const <KodaNotificationItem>[];
+        return (ok: true, friends: frs, incomingRequests: inc, notifications: notifs);
+      }
+    } catch (_) {}
+    return (ok: false, friends: const <KodaFriend>[], incomingRequests: const <KodaFriendRequest>[], notifications: const <KodaNotificationItem>[]);
+  }
+
+  Future<List<KodaNotificationItem>?> markNotificationsRead(String token) async {
+    if (token.isEmpty) return null;
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'notifications_read', 'payload': const {}}),
+          )
+          .timeout(const Duration(seconds: 8));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['notifications'] is List) {
+        return (d['notifications'] as List).whereType<Map>().map((m) => KodaNotificationItem.fromJson(Map<String, dynamic>.from(m))).toList();
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<KodaFriendProfile?> fetchFriendProfile(String token, int targetTgId) async {
@@ -2214,6 +2303,8 @@ class KodaApiClient {
             ? (d['playlists'] as List).whereType<Map>().map((m) => KodaPlaylist.fromJson(Map<String, dynamic>.from(m))).toList()
             : const [],
         isFriend: d['is_friend'] == true,
+        requestSent: d['request_sent'] == true,
+        requestReceived: d['request_received'] == true,
         tasteMatch: (d['taste_match'] is num) ? (d['taste_match'] as num).round() : null,
         hideLikes: priv['hide_likes'] == true,
         hidePlaylists: priv['hide_playlists'] == true,

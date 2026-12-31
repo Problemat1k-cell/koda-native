@@ -37,6 +37,7 @@ class _KodaProfileEditScreenState extends State<KodaProfileEditScreen> {
   late String _nickEffect;
   late String _profileAccentHex;
   late List<KodaShowcaseItem> _showcaseItems;
+  int _editTab = 0; // 0 = Стиль, 1 = Витрина, 2 = Данные
 
   bool _saving = false;
   bool _picking = false;
@@ -533,282 +534,330 @@ class _KodaProfileEditScreenState extends State<KodaProfileEditScreen> {
           ),
         ],
       ),
-      body: ListView(
-        physics: const BouncingScrollPhysics(),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 56),
+      body: Column(
         children: [
-          // ==================== LIVE PROFILE PREVIEW ====================
-          _buildLiveHeaderPreview(p),
-          const SizedBox(height: 14),
-
-          // Quick Media Pickers: Аватар | Баннер | Фон профиля
-          Row(
-            children: [
-              Expanded(child: _mediaActionBtn(p, 'Аватар', _avatarUrl.isNotEmpty, () => _pickPhoto('avatar'), _avatarUrl.isEmpty ? null : () => setState(() => _avatarUrl = ''))),
-              const SizedBox(width: 8),
-              Expanded(child: _mediaActionBtn(p, 'Баннер', _bannerUrl.isNotEmpty, () => _pickPhoto('banner'), _bannerUrl.isEmpty ? null : () => setState(() => _bannerUrl = ''))),
-              const SizedBox(width: 8),
-              Expanded(child: _mediaActionBtn(p, 'Фон', _profileBgUrl.isNotEmpty, () => _pickPhoto('bg'), _profileBgUrl.isEmpty ? null : () => setState(() => _profileBgUrl = ''))),
-            ],
-          ),
-
-          // ==================== HEADER STYLE ====================
-          const SizedBox(height: 22),
-          _label(p, 'Вид шапки'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: KodaProfileStyle.headerStyles.map((st) {
-              return KodaPill(
-                label: st.$2,
-                height: 36,
-                active: _headerStyle == st.$1,
-                limeActive: true,
-                onTap: () {
-                  widget.store.hapticSelection();
-                  setState(() => _headerStyle = st.$1);
-                },
-              );
-            }).toList(),
-          ),
-
-          // ==================== PROFILE ACCENT COLOR ====================
-          const SizedBox(height: 22),
-          _label(p, 'Цвет профиля'),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 54,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              itemCount: KodaProfileStyle.accentSwatches.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 10),
-              itemBuilder: (_, idx) {
-                final (hex, lbl, sw) = KodaProfileStyle.accentSwatches[idx];
-                final active = _profileAccentHex == hex;
-                final c = sw ?? p.lime;
-                return KodaTapScale(
-                  scale: 0.92,
-                  onTap: () {
-                    widget.store.hapticSelection();
-                    setState(() => _profileAccentHex = hex);
-                  },
-                  child: Column(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
+            child: Column(
+              children: [
+                if (MediaQuery.of(context).viewInsets.bottom < 60) ...[
+                  _buildLiveHeaderPreview(p),
+                  const SizedBox(height: 10),
+                ],
+                Container(
+                  padding: const EdgeInsets.all(3.5),
+                  decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(999), border: Border.all(color: p.border, width: 0.8)),
+                  child: Row(
                     children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: c,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: active ? p.text : p.borderHi, width: active ? 2.4 : 0.9),
-                        ),
-                        child: active ? Center(child: KodaVectorIcon(KodaIcon.check, size: 15, color: Colors.black)) : null,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(lbl, style: KodaType.caption(active ? p.text : p.text3, size: 10.5, weight: active ? FontWeight.w700 : FontWeight.w500)),
+                      _editTabBtn(p, 'Стиль', 0),
+                      _editTabBtn(p, 'Витрина (${_showcaseItems.length}/3)', 1),
+                      _editTabBtn(p, 'Данные', 2),
                     ],
                   ),
-                );
-              },
+                ),
+              ],
             ),
           ),
-
-          // ==================== NICK FONT & EFFECT ====================
-          const SizedBox(height: 22),
-          _label(p, 'Шрифт ника'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: KodaProfileStyle.nickFonts.map((f) {
-              return KodaPill(
-                label: f.$2,
-                height: 34,
-                active: _nickFont == f.$1,
-                onTap: () {
-                  widget.store.hapticSelection();
-                  setState(() => _nickFont = f.$1);
-                },
-              );
-            }).toList(),
-          ),
-
-          const SizedBox(height: 18),
-          _label(p, 'Эффект ника'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: KodaProfileStyle.nickEffects.map((e) {
-              return KodaPill(
-                label: e.$2,
-                height: 34,
-                active: _nickEffect == e.$1,
-                limeActive: e.$1 != 'none',
-                onTap: () {
-                  widget.store.hapticSelection();
-                  setState(() => _nickEffect = e.$1);
-                },
-              );
-            }).toList(),
-          ),
-
-          // ==================== ВИТРИНА (SHOWCASE: UP TO 3 PINNED CARDS!) ====================
-          const SizedBox(height: 24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _label(p, 'Витрина (${_showcaseItems.length}/3)'),
-              if (_showcaseItems.length < 3)
-                GestureDetector(
-                  onTap: _openAddShowcaseSheet,
-                  child: Text('+ Добавить', style: KodaType.caption(accent, size: 13, weight: FontWeight.w700)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (_showcaseItems.isEmpty)
-            KodaCard(
-              onTap: _openAddShowcaseSheet,
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(12)),
-                    child: Center(child: KodaVectorIcon(KodaIcon.plus, size: 18, color: accent)),
+          Expanded(
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(18, 2, 18, 42),
+              children: [
+                if (_editTab == 0) ...[
+                  Row(
+                    children: [
+                      Expanded(child: _mediaActionBtn(p, 'Аватар', _avatarUrl.isNotEmpty, () => _pickPhoto('avatar'), _avatarUrl.isEmpty ? null : () => setState(() => _avatarUrl = ''))),
+                      const SizedBox(width: 8),
+                      Expanded(child: _mediaActionBtn(p, 'Баннер', _bannerUrl.isNotEmpty, () => _pickPhoto('banner'), _bannerUrl.isEmpty ? null : () => setState(() => _bannerUrl = ''))),
+                      const SizedBox(width: 8),
+                      Expanded(child: _mediaActionBtn(p, 'Фон', _profileBgUrl.isNotEmpty, () => _pickPhoto('bg'), _profileBgUrl.isEmpty ? null : () => setState(() => _profileBgUrl = ''))),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
+                  const SizedBox(height: 14),
+                  KodaCard(
+                    radius: 18,
+                    padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Собрать витрину', style: KodaType.title(p.text, size: 14.5)),
-                        Text('Закрепите любимый плейлист, альбом или артиста в профиле', style: KodaType.caption(p.text2, size: 12)),
+                        _label(p, 'Цвет профиля'),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 54,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            itemCount: KodaProfileStyle.accentSwatches.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 11),
+                            itemBuilder: (_, idx) {
+                              final (hex, lbl, sw) = KodaProfileStyle.accentSwatches[idx];
+                              final active = _profileAccentHex == hex;
+                              final c = sw ?? p.lime;
+                              return KodaTapScale(
+                                scale: 0.92,
+                                onTap: () {
+                                  widget.store.hapticSelection();
+                                  setState(() => _profileAccentHex = hex);
+                                },
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        color: c,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(color: active ? p.text : p.borderHi, width: active ? 2.4 : 0.9),
+                                      ),
+                                      child: active ? const Center(child: KodaVectorIcon(KodaIcon.check, size: 14, color: Colors.black)) : null,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(lbl, style: KodaType.caption(active ? p.text : p.text3, size: 10, weight: active ? FontWeight.w700 : FontWeight.w500)),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        _label(p, 'Вид шапки'),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: KodaProfileStyle.headerStyles.map((st) {
+                            return KodaPill(
+                              label: st.$2,
+                              height: 34,
+                              active: _headerStyle == st.$1,
+                              limeActive: true,
+                              onTap: () {
+                                widget.store.hapticSelection();
+                                setState(() => _headerStyle = st.$1);
+                              },
+                            );
+                          }).toList(),
+                        ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            )
-          else
-            Column(
-              children: List.generate(_showcaseItems.length, (idx) {
-                final item = _showcaseItems[idx];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: KodaCard(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    child: Row(
+                  const SizedBox(height: 12),
+                  KodaCard(
+                    radius: 18,
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        KodaCoverArt(
-                          url: item.cover,
-                          size: 44,
-                          radius: item.type == 'artist' ? 22 : 10,
-                          fallbackArtist: item.subtitle,
-                          fallbackTitle: item.title,
+                        _label(p, 'Шрифт ника'),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: KodaProfileStyle.nickFonts.map((f) {
+                            return KodaPill(
+                              label: f.$2,
+                              height: 32,
+                              active: _nickFont == f.$1,
+                              onTap: () {
+                                widget.store.hapticSelection();
+                                setState(() => _nickFont = f.$1);
+                              },
+                            );
+                          }).toList(),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 14.5)),
-                              Text('${KodaProfileStyle.showcaseTypeLabel(item.type)} · ${item.subtitle}', maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text2, size: 12)),
-                            ],
-                          ),
-                        ),
-                        KodaTapScale(
-                          scale: 0.85,
-                          onTap: () => setState(() => _showcaseItems.removeAt(idx)),
-                          child: Padding(
-                            padding: const EdgeInsets.all(6),
-                            child: KodaVectorIcon(KodaIcon.close, size: 16, color: p.text3),
-                          ),
+                        const SizedBox(height: 14),
+                        _label(p, 'Эффект ника'),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: KodaProfileStyle.nickEffects.map((e) {
+                            return KodaPill(
+                              label: e.$2,
+                              height: 32,
+                              active: _nickEffect == e.$1,
+                              limeActive: e.$1 != 'none',
+                              onTap: () {
+                                widget.store.hapticSelection();
+                                setState(() => _nickEffect = e.$1);
+                              },
+                            );
+                          }).toList(),
                         ),
                       ],
                     ),
                   ),
-                );
-              }),
-            ),
-
-          // ==================== BANNER GRADIENT THEME ====================
-          const SizedBox(height: 22),
-          _label(p, 'Градиент шапки (если нет фото-баннера)'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: kBannerThemes.map((t) {
-              final active = _bannerTheme == t.id;
-              return KodaTapScale(
-                scale: 0.94,
-                onTap: () {
-                  widget.store.hapticSelection();
-                  setState(() => _bannerTheme = t.id);
-                },
-                child: Container(
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(colors: t.colors),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: active ? accent : p.border, width: active ? 1.8 : 0.8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (active) ...[
-                        KodaVectorIcon(KodaIcon.check, size: 13, color: accent),
-                        const SizedBox(width: 6),
+                  const SizedBox(height: 12),
+                  KodaCard(
+                    radius: 18,
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _label(p, 'Градиент шапки (без фото-баннера)'),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: kBannerThemes.map((t) {
+                            final active = _bannerTheme == t.id;
+                            return KodaTapScale(
+                              scale: 0.94,
+                              onTap: () {
+                                widget.store.hapticSelection();
+                                setState(() => _bannerTheme = t.id);
+                              },
+                              child: Container(
+                                height: 34,
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(colors: t.colors),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: active ? accent : p.border, width: active ? 1.8 : 0.8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (active) ...[
+                                      KodaVectorIcon(KodaIcon.check, size: 12, color: accent),
+                                      const SizedBox(width: 5),
+                                    ],
+                                    Text(t.name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white)),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
                       ],
-                      Text(t.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white)),
+                    ),
+                  ),
+                ] else if (_editTab == 1) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _label(p, 'Закреплённые карточки (${_showcaseItems.length}/3)'),
+                      if (_showcaseItems.length < 3)
+                        KodaPill(label: '+ Добавить', height: 32, active: true, limeActive: true, onTap: _openAddShowcaseSheet),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  if (_showcaseItems.isEmpty)
+                    KodaCard(
+                      onTap: _openAddShowcaseSheet,
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          Container(width: 40, height: 40, decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(12)), child: Center(child: KodaVectorIcon(KodaIcon.plus, size: 18, color: accent))),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Собрать витрину', style: KodaType.title(p.text, size: 14.5)),
+                                Text('Закрепите любимый плейлист, альбом или артиста в профиле', style: KodaType.caption(p.text2, size: 12)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Column(
+                      children: List.generate(_showcaseItems.length, (idx) {
+                        final item = _showcaseItems[idx];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: KodaCard(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            child: Row(
+                              children: [
+                                KodaCoverArt(
+                                  url: item.cover,
+                                  size: 44,
+                                  radius: item.type == 'artist' ? 22 : 10,
+                                  fallbackArtist: item.subtitle,
+                                  fallbackTitle: item.title,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 14.5)),
+                                      Text('${KodaProfileStyle.showcaseTypeLabel(item.type)} · ${item.subtitle}', maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text2, size: 12)),
+                                    ],
+                                  ),
+                                ),
+                                KodaTapScale(
+                                  scale: 0.85,
+                                  onTap: () => setState(() => _showcaseItems.removeAt(idx)),
+                                  child: Padding(padding: const EdgeInsets.all(6), child: KodaVectorIcon(KodaIcon.close, size: 16, color: p.text3)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                ] else ...[
+                  _label(p, 'Имя и описание'),
+                  const SizedBox(height: 8),
+                  _field(p, _nameCtrl, 'Отображаемое имя'),
+                  const SizedBox(height: 9),
+                  _field(p, _handleCtrl, '@username'),
+                  const SizedBox(height: 9),
+                  _field(p, _statusCtrl, 'Статус (например: В наушниках 24/7)'),
+                  const SizedBox(height: 9),
+                  _field(p, _bioCtrl, 'О себе, любимые жанры...', maxLines: 3),
+                  const SizedBox(height: 16),
+                  _label(p, 'Ссылки и соцсети'),
+                  const SizedBox(height: 8),
+                  _field(p, _tgCtrl, 'Telegram (@username или ссылка)'),
+                  const SizedBox(height: 9),
+                  _field(p, _discordCtrl, 'Discord (ник)'),
+                  const SizedBox(height: 9),
+                  _field(p, _customLinkCtrl, 'Своя ссылка (https://...)'),
+                ],
+                const SizedBox(height: 18),
+                KodaTapScale(
+                  scale: 0.97,
+                  onTap: _saving ? null : _save,
+                  child: Container(
+                    width: double.infinity,
+                    height: 48,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(14)),
+                    child: Text(
+                      _saving ? 'Сохраняем...' : 'Сохранить профиль',
+                      style: KodaType.title(p.onAccent, size: 15, weight: FontWeight.w700),
+                    ),
+                  ),
                 ),
-              );
-            }).toList(),
-          ),
-
-          // ==================== TEXT FIELDS & SOCIAL LINKS ====================
-          const SizedBox(height: 24),
-          _label(p, 'Имя и контакты'),
-          const SizedBox(height: 8),
-          _field(p, _nameCtrl, 'Отображаемое имя'),
-          const SizedBox(height: 10),
-          _field(p, _handleCtrl, '@username'),
-          const SizedBox(height: 10),
-          _field(p, _statusCtrl, 'Статус (например: В наушниках 24/7)'),
-          const SizedBox(height: 10),
-          _field(p, _bioCtrl, 'О себе, любимые жанры...', maxLines: 3),
-          const SizedBox(height: 10),
-          _field(p, _tgCtrl, 'Telegram (@username или ссылка)'),
-          const SizedBox(height: 10),
-          _field(p, _discordCtrl, 'Discord (ник)'),
-          const SizedBox(height: 10),
-          _field(p, _customLinkCtrl, 'Своя ссылка (https://...)'),
-
-          const SizedBox(height: 24),
-          KodaTapScale(
-            scale: 0.97,
-            onTap: _saving ? null : _save,
-            child: Container(
-              width: double.infinity,
-              height: 50,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(14)),
-              child: Text(
-                _saving ? 'Сохраняем...' : 'Сохранить профиль',
-                style: KodaType.title(p.onAccent, size: 15, weight: FontWeight.w700),
-              ),
+              ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _editTabBtn(KodaPalette p, String label, int idx) {
+    final sel = _editTab == idx;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          widget.store.hapticSelection();
+          setState(() => _editTab = idx);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: 34,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: sel ? p.surface2 : Colors.transparent, borderRadius: BorderRadius.circular(999)),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(sel ? p.text : p.text3, size: 12.5, weight: sel ? FontWeight.w700 : FontWeight.w500)),
+        ),
       ),
     );
   }

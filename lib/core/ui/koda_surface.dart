@@ -98,6 +98,7 @@ class KodaPill extends StatelessWidget {
   final bool limeActive;
   final VoidCallback? onTap;
   final double height;
+  final bool expand;
 
   const KodaPill({
     super.key,
@@ -107,6 +108,7 @@ class KodaPill extends StatelessWidget {
     this.limeActive = false,
     this.onTap,
     this.height = 36,
+    this.expand = false,
   });
 
   @override
@@ -137,15 +139,16 @@ class KodaPill extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
         height: height,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 15),
+        alignment: expand ? Alignment.center : null,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(999),
           border: bd != null ? Border.all(color: bd, width: 0.85) : null,
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (icon != null) ...[
               KodaVectorIcon(icon!, size: 15, color: fg, strokeWidth: 1.8),

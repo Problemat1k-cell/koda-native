@@ -520,5 +520,20 @@ void main() {
 
     final stk = KodaCustomSticker.fromJson(const {'id': 's1', 'url': 'https://example.com/a.gif', 'is_animated': true, 'created_at': 100});
     expect(stk.isAnimated, isTrue);
+
+    final req = KodaFriendRequest.fromJson(const {'tg_id': 99, 'display_name': 'Maffin', 'created_at': 1700000000000});
+    expect(req.user.tgId, 99);
+    expect(req.user.displayName, 'Maffin');
+
+    final nf = KodaNotificationItem.fromJson(const {
+      'id': 'nf_1',
+      'type': 'friend_request',
+      'from_tg_id': 99,
+      'from_name': 'Maffin',
+      'text': 'Maffin хочет добавить вас в друзья',
+      'read': false,
+    });
+    expect(nf.read, isFalse);
+    expect(nf.copyWith(read: true).read, isTrue);
   });
 }

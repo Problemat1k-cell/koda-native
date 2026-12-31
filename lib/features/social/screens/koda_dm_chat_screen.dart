@@ -13,6 +13,7 @@ import '../../../core/ui/koda_wave_ribbon.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../data/services/koda_secure_storage.dart';
 import '../../../state/koda_store.dart';
+import '../../profile/screens/koda_friend_profile_screen.dart';
 import '../widgets/koda_media_picker_panel.dart';
 import '../widgets/koda_photo_viewer.dart';
 import '../widgets/koda_reactions.dart';
@@ -512,10 +513,11 @@ class _KodaDmChatScreenState extends State<KodaDmChatScreen> {
     );
   }
 
-  // ==================== EXPANDED CHAT THEME CUSTOMIZER WITH LIVE PREVIEW ====================
+  // ==================== COMPACT 3-TAB CHAT THEME CUSTOMIZER ====================
   void _openThemeSheet() {
     final p = KodaPalette.of(context);
     final cur = _effectiveTheme();
+    int sheetTab = 0; // 0 = Фон, 1 = Пузыри, 2 = Цвета
     bool forBoth = cur.isShared;
     String selAccent = cur.accentHex;
     String myBubbleHex = cur.myBubbleHex;
@@ -559,413 +561,408 @@ class _KodaDmChatScreenState extends State<KodaDmChatScreen> {
           final draftBubbleCol = _resolveBubbleColor(draftTheme, accCol);
           final draftOnBubble = _isBrightBubble(draftBubbleCol) ? Colors.black : Colors.white;
 
-          return DraggableScrollableSheet(
-            initialChildSize: 0.86,
-            minChildSize: 0.55,
-            maxChildSize: 0.94,
-            expand: false,
-            builder: (_, sc) => Container(
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                border: Border(top: BorderSide(color: p.borderHi, width: 0.85)),
-              ),
-              child: ListView(
-                controller: sc,
-                physics: const BouncingScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(ctx).padding.bottom + 24),
-                children: [
-                  Center(child: Container(width: 38, height: 4, margin: const EdgeInsets.only(bottom: 14), decoration: BoxDecoration(color: p.borderHi, borderRadius: BorderRadius.circular(999)))),
-                  Row(
-                    children: [
-                      Expanded(child: Text('Оформление чата', style: KodaType.section(p.text))),
-                      GestureDetector(
-                        onTap: () async {
-                          await widget.store.clearLocalChatTheme(widget.friendTgId);
-                          if (forBoth) {
-                            await widget.store.setSharedDmTheme(widget.friendTgId, reset: true);
-                          }
-                          if (mounted) setState(() => _sharedTheme = forBoth ? null : _sharedTheme);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                          widget.store.showToast('Оформление сброшено');
-                        },
-                        child: Text('Сбросить', style: KodaType.caption(p.danger, size: 12.5, weight: FontWeight.w700)),
-                      ),
-                    ],
+          Widget tabPill(String label, int idx) {
+            final sel = sheetTab == idx;
+            return Expanded(
+              child: GestureDetector(
+                onTap: () {
+                  widget.store.hapticSelection();
+                  setSheet(() => sheetTab = idx);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: sel ? p.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
                   ),
-                  const SizedBox(height: 12),
+                  child: Text(label, style: KodaType.caption(sel ? p.text : p.text3, size: 12.5, weight: sel ? FontWeight.w700 : FontWeight.w500)),
+                ),
+              ),
+            );
+          }
 
-                  // LIVE MINI-CHAT PREVIEW
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(22),
-                    child: Container(
-                      height: 132,
-                      decoration: BoxDecoration(
-                        color: p.bg,
-                        border: Border.all(color: p.borderHi, width: 0.8),
-                        borderRadius: BorderRadius.circular(22),
+          return Container(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.80),
+            padding: EdgeInsets.fromLTRB(18, 10, 18, MediaQuery.of(ctx).padding.bottom + 14),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+              border: Border(top: BorderSide(color: p.borderHi, width: 0.85)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(width: 36, height: 4, margin: const EdgeInsets.only(bottom: 12), decoration: BoxDecoration(color: p.borderHi, borderRadius: BorderRadius.circular(999))),
+                Row(
+                  children: [
+                    Expanded(child: Text('Оформление чата', style: KodaType.title(p.text, size: 18, weight: FontWeight.w700))),
+                    GestureDetector(
+                      onTap: () async {
+                        await widget.store.clearLocalChatTheme(widget.friendTgId);
+                        if (forBoth) {
+                          await widget.store.setSharedDmTheme(widget.friendTgId, reset: true);
+                        }
+                        if (mounted) setState(() => _sharedTheme = forBoth ? null : _sharedTheme);
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        widget.store.showToast('Оформление сброшено');
+                      },
+                      child: Text('Сбросить', style: KodaType.caption(p.danger, size: 12.5, weight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                // Sticky Live Mini-Chat Preview
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    height: 106,
+                    decoration: BoxDecoration(
+                      color: p.bg,
+                      border: Border.all(color: p.borderHi, width: 0.7),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _buildChatWallpaper(p, draftTheme, accCol),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                  decoration: _bubbleDecoration(p, draftTheme, accCol, isMine: false),
+                                  child: Text('Как тебе этот трек?', style: KodaType.body(p.text, size: fontSize - 0.5)),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                  decoration: _bubbleDecoration(p, draftTheme, accCol, isMine: true),
+                                  child: Text(
+                                    'Оформление пушка',
+                                    style: KodaType.body(_usesSolidInk(draftTheme) ? draftOnBubble : p.text, size: fontSize - 0.5),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // Scope toggle + 3 compact tabs in one sleek area
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(999)),
+                        child: Row(
+                          children: [
+                            tabPill('Фон', 0),
+                            tabPill('Пузыри', 1),
+                            tabPill('Цвета', 2),
+                          ],
+                        ),
                       ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          _buildChatWallpaper(p, draftTheme, accCol),
-                          Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                    decoration: _bubbleDecoration(p, draftTheme, accCol, isMine: false),
-                                    child: Text('Зацени новый звук в KODA!', style: KodaType.body(p.text, size: fontSize)),
+                    ),
+                    const SizedBox(width: 8),
+                    KodaTapScale(
+                      scale: 0.94,
+                      onTap: () {
+                        widget.store.hapticSelection();
+                        setSheet(() => forBoth = !forBoth);
+                      },
+                      child: Container(
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: forBoth ? accCol.withValues(alpha: 0.18) : p.surface2,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: forBoth ? accCol.withValues(alpha: 0.55) : p.border, width: 0.8),
+                        ),
+                        child: Text(
+                          forBoth ? 'Для обоих' : 'Для меня',
+                          style: KodaType.caption(forBoth ? accCol : p.text2, size: 11.5, weight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // Active Tab Body (compact, zero endless scrolling!)
+                Flexible(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (sheetTab == 0) ...[
+                          Text('ОБОИ ЧАТА', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.3)),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 7,
+                            children: _wallpapers.map((wp) {
+                              final sel = selWp == wp.$1;
+                              return KodaPill(
+                                label: wp.$2,
+                                height: 34,
+                                active: sel,
+                                limeActive: true,
+                                onTap: () async {
+                                  if (wp.$1 == 'photo') {
+                                    if (uploadingBg) return;
+                                    try {
+                                      final x = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1080, imageQuality: 76);
+                                      if (x == null || !ctx.mounted) return;
+                                      setSheet(() => uploadingBg = true);
+                                      final b64 = base64Encode(await x.readAsBytes());
+                                      final up = await widget.store.uploadChatMedia(kind: 'photo', base64Data: b64, ext: 'jpg');
+                                      if (!ctx.mounted) return;
+                                      if (up.url != null) {
+                                        setSheet(() {
+                                          uploadingBg = false;
+                                          selWp = 'photo';
+                                          bgUrl = up.url!;
+                                        });
+                                      } else {
+                                        setSheet(() => uploadingBg = false);
+                                        widget.store.showToast(up.error ?? 'Не удалось загрузить обои');
+                                      }
+                                    } catch (_) {
+                                      if (ctx.mounted) setSheet(() => uploadingBg = false);
+                                    }
+                                  } else {
+                                    setSheet(() => selWp = wp.$1);
+                                  }
+                                },
+                              );
+                            }).toList(),
+                          ),
+                          if (selWp == 'photo' && bgUrl.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            _compactSlider(p, 'Затемнение фото', '${(bgDim * 100).round()}%', bgDim, 0.15, 0.85, accCol, (v) => setSheet(() => bgDim = v)),
+                            _compactSlider(p, 'Размытие фото', '${bgBlur.round()} px', bgBlur, 0.0, 20.0, accCol, (v) => setSheet(() => bgBlur = v)),
+                          ],
+                          const SizedBox(height: 12),
+                          Text('СТРОКА ВВОДА', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.3)),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 7,
+                            children: _inputStyles.map((st) {
+                              return KodaPill(
+                                label: st.$2,
+                                height: 34,
+                                active: inputStyle == st.$1,
+                                limeActive: true,
+                                onTap: () => setSheet(() => inputStyle = st.$1),
+                              );
+                            }).toList(),
+                          ),
+                        ] else if (sheetTab == 1) ...[
+                          Text('СТИЛЬ ПУЗЫРЕЙ', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.3)),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 7,
+                            children: _bubbleStyles.map((bs) {
+                              return KodaPill(
+                                label: bs.$2,
+                                height: 34,
+                                active: bubbleStyle == bs.$1,
+                                limeActive: true,
+                                onTap: () => setSheet(() => bubbleStyle = bs.$1),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              KodaPill(label: 'С хвостиком', height: 32, active: bubbleTail, limeActive: true, onTap: () => setSheet(() => bubbleTail = true)),
+                              const SizedBox(width: 7),
+                              KodaPill(label: 'Ровные углы', height: 32, active: !bubbleTail, limeActive: true, onTap: () => setSheet(() => bubbleTail = false)),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          _compactSlider(p, 'Прозрачность', '${(bubbleOpacity * 100).round()}%', bubbleOpacity, 0.35, 1.0, accCol, (v) => setSheet(() => bubbleOpacity = v)),
+                          _compactSlider(p, 'Скругление', '${bubbleRadius.round()} px', bubbleRadius, 6.0, 26.0, accCol, (v) => setSheet(() => bubbleRadius = v), divisions: 10),
+                          _compactSlider(p, 'Размер текста', '${fontSize.toStringAsFixed(1)} pt', fontSize, 13.0, 17.0, accCol, (v) => setSheet(() => fontSize = v), divisions: 8),
+                        ] else ...[
+                          Text('АКЦЕНТ ЧАТА', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.3)),
+                          const SizedBox(height: 9),
+                          SizedBox(
+                            height: 58,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: _themeAccents.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 12),
+                              itemBuilder: (_, idx) {
+                                final item = _themeAccents[idx];
+                                final col = _parseHex(item.$1, p.lime);
+                                final sel = selAccent.toUpperCase() == item.$1.toUpperCase();
+                                return GestureDetector(
+                                  onTap: () => setSheet(() => selAccent = item.$1),
+                                  child: Column(
+                                    children: [
+                                      AnimatedContainer(
+                                        duration: const Duration(milliseconds: 140),
+                                        width: 36,
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          color: col,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: sel ? Colors.white : Colors.transparent, width: 2.3),
+                                        ),
+                                        child: sel ? Center(child: KodaVectorIcon(KodaIcon.check, size: 15, color: col.computeLuminance() > 0.45 ? Colors.black : Colors.white, strokeWidth: 2.5)) : null,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(item.$2, style: KodaType.caption(sel ? p.text : p.text3, size: 10)),
+                                    ],
                                   ),
-                                ),
-                                const SizedBox(height: 8),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                    decoration: _bubbleDecoration(p, draftTheme, accCol, isMine: true),
-                                    child: Text(
-                                      'Оформление пушка',
-                                      style: KodaType.body(_usesSolidInk(draftTheme) ? draftOnBubble : p.text, size: fontSize),
-                                    ),
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text('ЦВЕТ МОИХ ПУЗЫРЕЙ', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.3)),
+                          const SizedBox(height: 9),
+                          SizedBox(
+                            height: 58,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: _bubbleColors.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 12),
+                              itemBuilder: (_, idx) {
+                                final bc = _bubbleColors[idx];
+                                final sel = myBubbleHex.toUpperCase() == bc.$1.toUpperCase();
+                                final swatch = bc.$1.isEmpty ? accCol : _parseHex(bc.$1, accCol);
+                                return GestureDetector(
+                                  onTap: () => setSheet(() => myBubbleHex = bc.$1),
+                                  child: Column(
+                                    children: [
+                                      AnimatedContainer(
+                                        duration: const Duration(milliseconds: 140),
+                                        width: 36,
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          color: swatch,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: sel ? Colors.white : p.borderHi, width: sel ? 2.3 : 0.8),
+                                        ),
+                                        child: sel
+                                            ? Center(child: KodaVectorIcon(KodaIcon.check, size: 14, color: swatch.computeLuminance() > 0.45 ? Colors.black : Colors.white, strokeWidth: 2.5))
+                                            : (bc.$1.isEmpty ? Center(child: KodaVectorIcon(KodaIcon.sparkles, size: 14, color: swatch.computeLuminance() > 0.45 ? Colors.black : Colors.white)) : null),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(bc.$2, style: KodaType.caption(sel ? p.text : p.text3, size: 10)),
+                                    ],
                                   ),
-                                ),
-                              ],
+                                );
+                              },
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Scope: Only for me vs For both friends
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(999)),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => setSheet(() => forBoth = false),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              height: 36,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(color: !forBoth ? accCol : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-                              child: Text('Только для меня', style: KodaType.caption(!forBoth ? onAcc : p.text2, size: 12.5, weight: FontWeight.w700)),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => setSheet(() => forBoth = true),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              height: 36,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(color: forBoth ? accCol : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-                              child: Text('Для нас обоих', style: KodaType.caption(forBoth ? onAcc : p.text2, size: 12.5, weight: FontWeight.w700)),
-                            ),
-                          ),
-                        ),
+                        const SizedBox(height: 8),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
+                ),
 
-                  Text('АКЦЕНТНЫЙ ЦВЕТ', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.4)),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 10,
-                    children: _themeAccents.map((item) {
-                      final col = _parseHex(item.$1, p.lime);
-                      final sel = selAccent.toUpperCase() == item.$1.toUpperCase();
-                      return GestureDetector(
-                        onTap: () => setSheet(() => selAccent = item.$1),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 150),
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: col,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: sel ? Colors.white : Colors.transparent, width: 2.4),
-                                boxShadow: sel ? [BoxShadow(color: col.withValues(alpha: 0.45), blurRadius: 12)] : null,
-                              ),
-                              child: sel ? Center(child: KodaVectorIcon(KodaIcon.check, size: 15, color: col.computeLuminance() > 0.45 ? Colors.black : Colors.white, strokeWidth: 2.5)) : null,
-                            ),
-                            const SizedBox(height: 3),
-                            Text(item.$2, style: KodaType.caption(sel ? p.text : p.text3, size: 10)),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 16),
-
-                  Text('ОБОИ ЧАТА', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.4)),
-                  const SizedBox(height: 9),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _wallpapers.map((wp) {
-                      final sel = selWp == wp.$1;
-                      return KodaPill(
-                        label: wp.$2,
-                        height: 34,
-                        active: sel,
-                        limeActive: true,
-                        onTap: () async {
-                          if (wp.$1 == 'photo') {
-                            if (uploadingBg) return;
-                            try {
-                              final x = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1080, imageQuality: 76);
-                              if (x == null || !ctx.mounted) return;
-                              setSheet(() => uploadingBg = true);
-                              final b64 = base64Encode(await x.readAsBytes());
-                              final up = await widget.store.uploadChatMedia(kind: 'photo', base64Data: b64, ext: 'jpg');
-                              if (!ctx.mounted) return;
-                              if (up.url != null) {
-                                setSheet(() {
-                                  uploadingBg = false;
-                                  selWp = 'photo';
-                                  bgUrl = up.url!;
-                                });
-                              } else {
-                                setSheet(() => uploadingBg = false);
-                                widget.store.showToast(up.error ?? 'Не удалось загрузить обои');
-                              }
-                            } catch (_) {
-                              if (ctx.mounted) setSheet(() => uploadingBg = false);
-                            }
+                const SizedBox(height: 10),
+                KodaTapScale(
+                  scale: 0.97,
+                  onTap: (saving || uploadingBg)
+                      ? null
+                      : () async {
+                          setSheet(() => saving = true);
+                          if (forBoth) {
+                            await widget.store.clearLocalChatTheme(widget.friendTgId);
+                            final saved = await widget.store.setSharedDmTheme(widget.friendTgId, theme: draftTheme);
+                            if (mounted && saved != null) setState(() => _sharedTheme = saved);
+                            widget.store.showToast('Общая тема применена для вас обоих');
                           } else {
-                            setSheet(() => selWp = wp.$1);
+                            await widget.store.saveLocalChatTheme(widget.friendTgId, draftTheme);
+                            if (mounted) setState(() {});
+                            widget.store.showToast('Тема применена только для вас');
                           }
+                          if (ctx.mounted) Navigator.of(ctx).pop();
                         },
-                      );
-                    }).toList(),
+                  child: Container(
+                    width: double.infinity,
+                    height: 48,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: accCol, borderRadius: BorderRadius.circular(14)),
+                    child: (saving || uploadingBg)
+                        ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onAcc))
+                        : Text(forBoth ? 'Применить для нас обоих' : 'Применить только для меня', style: KodaType.title(onAcc, size: 14.5, weight: FontWeight.w700)),
                   ),
-
-                  if (selWp == 'photo' && bgUrl.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('Затемнение фото', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
-                        Text('${(bgDim * 100).round()}%', style: KodaType.monoStyle(accCol, size: 11.5, weight: FontWeight.w700)),
-                      ],
-                    ),
-                    Slider(
-                      value: bgDim,
-                      min: 0.15,
-                      max: 0.85,
-                      activeColor: accCol,
-                      onChanged: (v) => setSheet(() => bgDim = v),
-                    ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('Размытие фото', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
-                        Text('${bgBlur.round()} px', style: KodaType.monoStyle(accCol, size: 11.5, weight: FontWeight.w700)),
-                      ],
-                    ),
-                    Slider(
-                      value: bgBlur,
-                      min: 0.0,
-                      max: 20.0,
-                      activeColor: accCol,
-                      onChanged: (v) => setSheet(() => bgBlur = v),
-                    ),
-                  ],
-
-                  const SizedBox(height: 16),
-                  Text('ПУЗЫРЬ ОТПРАВЛЕННОГО СООБЩЕНИЯ', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.4)),
-                  const SizedBox(height: 9),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _bubbleStyles.map((bs) {
-                      final sel = bubbleStyle == bs.$1;
-                      return KodaPill(
-                        label: bs.$2,
-                        height: 34,
-                        active: sel,
-                        limeActive: true,
-                        onTap: () => setSheet(() => bubbleStyle = bs.$1),
-                      );
-                    }).toList(),
-                  ),
-
-                  const SizedBox(height: 14),
-                  Text('ЦВЕТ МОИХ ПУЗЫРЕЙ', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.4)),
-                  const SizedBox(height: 9),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 9,
-                    children: _bubbleColors.map((bc) {
-                      final sel = myBubbleHex.toUpperCase() == bc.$1.toUpperCase();
-                      final swatch = bc.$1.isEmpty ? accCol : _parseHex(bc.$1, accCol);
-                      return GestureDetector(
-                        onTap: () => setSheet(() => myBubbleHex = bc.$1),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 150),
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: swatch,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: sel ? Colors.white : p.borderHi, width: sel ? 2.4 : 0.8),
-                              ),
-                              child: sel
-                                  ? Center(child: KodaVectorIcon(KodaIcon.check, size: 14, color: swatch.computeLuminance() > 0.45 ? Colors.black : Colors.white, strokeWidth: 2.5))
-                                  : (bc.$1.isEmpty ? Center(child: KodaVectorIcon(KodaIcon.sparkles, size: 14, color: swatch.computeLuminance() > 0.45 ? Colors.black : Colors.white)) : null),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(bc.$2, style: KodaType.caption(sel ? p.text : p.text3, size: 9.5)),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ),
-
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: KodaPill(
-                          label: 'С хвостиком',
-                          height: 34,
-                          active: bubbleTail,
-                          limeActive: true,
-                          onTap: () => setSheet(() => bubbleTail = true),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: KodaPill(
-                          label: 'Ровные углы',
-                          height: 34,
-                          active: !bubbleTail,
-                          limeActive: true,
-                          onTap: () => setSheet(() => bubbleTail = false),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Прозрачность пузырей', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
-                      Text('${(bubbleOpacity * 100).round()}%', style: KodaType.monoStyle(accCol, size: 11.5, weight: FontWeight.w700)),
-                    ],
-                  ),
-                  Slider(
-                    value: bubbleOpacity,
-                    min: 0.35,
-                    max: 1.0,
-                    activeColor: accCol,
-                    onChanged: (v) => setSheet(() => bubbleOpacity = v),
-                  ),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Скругление пузырей', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
-                      Text('${bubbleRadius.round()} px', style: KodaType.monoStyle(accCol, size: 11.5, weight: FontWeight.w700)),
-                    ],
-                  ),
-                  Slider(
-                    value: bubbleRadius,
-                    min: 6.0,
-                    max: 26.0,
-                    divisions: 10,
-                    activeColor: accCol,
-                    onChanged: (v) => setSheet(() => bubbleRadius = v),
-                  ),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Размер текста', style: KodaType.caption(p.text2, size: 12.5, weight: FontWeight.w600)),
-                      Text('${fontSize.toStringAsFixed(1)} pt', style: KodaType.monoStyle(accCol, size: 11.5, weight: FontWeight.w700)),
-                    ],
-                  ),
-                  Slider(
-                    value: fontSize,
-                    min: 13.0,
-                    max: 17.0,
-                    divisions: 8,
-                    activeColor: accCol,
-                    onChanged: (v) => setSheet(() => fontSize = v),
-                  ),
-
-                  const SizedBox(height: 8),
-                  Text('СТРОКА ВВОДА СООБЩЕНИЯ', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w700, spacing: 1.4)),
-                  const SizedBox(height: 9),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _inputStyles.map((st) {
-                      final sel = inputStyle == st.$1;
-                      return KodaPill(
-                        label: st.$2,
-                        height: 34,
-                        active: sel,
-                        limeActive: true,
-                        onTap: () => setSheet(() => inputStyle = st.$1),
-                      );
-                    }).toList(),
-                  ),
-
-                  const SizedBox(height: 14),
-                  KodaTapScale(
-                    scale: 0.97,
-                    onTap: (saving || uploadingBg)
-                        ? null
-                        : () async {
-                            setSheet(() => saving = true);
-                            if (forBoth) {
-                              await widget.store.clearLocalChatTheme(widget.friendTgId);
-                              final saved = await widget.store.setSharedDmTheme(widget.friendTgId, theme: draftTheme);
-                              if (mounted && saved != null) setState(() => _sharedTheme = saved);
-                              widget.store.showToast('Общая тема применена для вас обоих');
-                            } else {
-                              await widget.store.saveLocalChatTheme(widget.friendTgId, draftTheme);
-                              if (mounted) setState(() {});
-                              widget.store.showToast('Тема применена только для вас');
-                            }
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                          },
-                    child: Container(
-                      width: double.infinity,
-                      height: 50,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(color: accCol, borderRadius: BorderRadius.circular(15)),
-                      child: (saving || uploadingBg)
-                          ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onAcc))
-                          : Text(forBoth ? 'Применить для нас обоих' : 'Применить только для меня', style: KodaType.title(onAcc, size: 14.5, weight: FontWeight.w700)),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           );
         },
       ),
+    );
+  }
+
+  Widget _compactSlider(
+    KodaPalette p,
+    String title,
+    String valText,
+    double value,
+    double min,
+    double max,
+    Color activeCol,
+    ValueChanged<double> onChanged, {
+    int? divisions,
+  }) {
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(title, style: KodaType.caption(p.text2, size: 12, weight: FontWeight.w600)),
+            Text(valText, style: KodaType.monoStyle(activeCol, size: 11, weight: FontWeight.w700)),
+          ],
+        ),
+        SizedBox(
+          height: 30,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+            ),
+            child: Slider(
+              value: value.clamp(min, max).toDouble(),
+              min: min,
+              max: max,
+              divisions: divisions,
+              activeColor: activeCol,
+              inactiveColor: p.surface3,
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1206,7 +1203,21 @@ class _KodaDmChatScreenState extends State<KodaDmChatScreen> {
         ),
         titleSpacing: 0,
         title: GestureDetector(
-          onTap: isFriendLive ? () => widget.store.playTracks([np.toTrack()], 0, contextLabel: 'Слушает ${widget.friendName}') : null,
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            widget.store.hapticLight();
+            final targetFriend = liveFriend ??
+                KodaFriend(
+                  tgId: widget.friendTgId,
+                  displayName: widget.friendName,
+                  avatarUrl: widget.friendAvatar,
+                );
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => KodaFriendProfileScreen(initialFriend: targetFriend, store: widget.store),
+              ),
+            );
+          },
           child: Row(
             children: [
               Stack(
@@ -1256,6 +1267,20 @@ class _KodaDmChatScreenState extends State<KodaDmChatScreen> {
           ),
         ),
         actions: [
+          if (isFriendLive)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: KodaTapScale(
+                scale: 0.88,
+                onTap: () => widget.store.playTracks([np.toTrack()], 0, contextLabel: 'Слушает ${widget.friendName}'),
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(color: accent.withValues(alpha: 0.16), shape: BoxShape.circle),
+                  child: Center(child: KodaVectorIcon(KodaIcon.play, size: 13.5, color: accent)),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 10),
             child: KodaTapScale(

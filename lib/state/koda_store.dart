@@ -81,6 +81,9 @@ class KodaStore extends ChangeNotifier {
   List<KodaArtist> _favoriteArtists = [];
   List<String> _starterArtists = [];
   List<KodaFriend> _friends = [];
+  List<KodaFriendRequest> _incomingFriendRequests = [];
+  List<int> _outgoingFriendRequests = [];
+  List<KodaNotificationItem> _notifications = [];
   List<KodaHistoryEntry> _history = [];
   List<String> _searchHistory = [];
   List<KodaTrack> _dislikedTracks = [];
@@ -249,6 +252,14 @@ class KodaStore extends ChangeNotifier {
   List<KodaArtist> get favoriteArtists => List.unmodifiable(_favoriteArtists);
   List<String> get starterArtists => List.unmodifiable(_starterArtists);
   List<KodaFriend> get friends => List.unmodifiable(_friends);
+  List<KodaFriendRequest> get incomingFriendRequests => List.unmodifiable(_incomingFriendRequests);
+  List<int> get outgoingFriendRequests => List.unmodifiable(_outgoingFriendRequests);
+  List<KodaNotificationItem> get notifications => List.unmodifiable(_notifications);
+  int get unreadNotificationsCount =>
+      _incomingFriendRequests.length + _notifications.where((n) => !n.read && n.type != 'friend_request').length;
+  bool isFriendWith(int tgId) => _friends.any((f) => f.tgId == tgId);
+  bool isOutgoingRequestSent(int tgId) => _outgoingFriendRequests.contains(tgId);
+  bool hasIncomingRequestFrom(int tgId) => _incomingFriendRequests.any((r) => r.user.tgId == tgId);
   List<KodaHistoryEntry> get historyEntries => List.unmodifiable(_history);
   List<KodaHistoryEntry> get genuineHistoryEntries => List.unmodifiable(
         _history.where((e) => !e.skipped && (e.listenedSec >= 25 || (e.completed && e.listenedSec >= 10))),
@@ -312,7 +323,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '6.6.0';
+  static const String appVersion = '6.7.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -3517,6 +3528,9 @@ class KodaStore extends ChangeNotifier {
 
     if (res.communityPlaylists.isNotEmpty) _communityPlaylists = res.communityPlaylists;
     _friends = res.friends;
+    _incomingFriendRequests = res.incomingFriendRequests;
+    _outgoingFriendRequests = res.outgoingFriendRequests;
+    _notifications = res.notifications;
 
     // 4. Restore & merge Statistics (_history), Dislikes & Taste Shades from cloud backup!
     if (res.cloudState != null) {
@@ -3702,9 +3716,42 @@ class KodaStore extends ChangeNotifier {
     final res = await api.toggleFriend(_sessionToken, friendTgId, add: add);
     if (res.ok) {
       _friends = res.friends;
+      _outgoingFriendRequests = res.outgoingRequests;
+      _incomingFriendRequests = res.incomingRequests;
       notifyListeners();
       unawaited(_persistLocalState());
-      showToast(res.isFriend ? 'Добавлено в друзья' : 'Удалено из друзей');
+      if (res.status == 'pending') {
+        showToast('Заявка в друзья отправлена');
+      } else if (res.status == 'friends') {
+        showToast('Теперь вы друзья!');
+      } else {
+        showToast('Удалено из друзей');
+      }
+    }
+  }
+
+  Future<void> respondFriendRequest(int requesterTgId, {required bool accept}) async {
+    if (_sessionToken.isEmpty) return;
+    hapticMedium();
+    final res = await api.respondFriendRequest(_sessionToken, requesterTgId, accept: accept);
+    if (res.ok) {
+      _friends = res.friends;
+      _incomingFriendRequests = res.incomingRequests;
+      _notifications = res.notifications;
+      notifyListeners();
+      unawaited(_persistLocalState());
+      showToast(accept ? 'Заявка принята — теперь вы друзья' : 'Заявка отклонена');
+    }
+  }
+
+  Future<void> markNotificationsRead() async {
+    if (_sessionToken.isEmpty) return;
+    _notifications = _notifications.map((n) => n.copyWith(read: true)).toList();
+    notifyListeners();
+    final updated = await api.markNotificationsRead(_sessionToken);
+    if (updated != null) {
+      _notifications = updated;
+      notifyListeners();
     }
   }
 
@@ -3936,7 +3983,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '6.6.0',
+        'version': '6.7.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),
@@ -4304,6 +4351,9 @@ class KodaStore extends ChangeNotifier {
     _remoteHandoff = null;
     _dismissedHandoffTs = 0;
     _friends = [];
+    _incomingFriendRequests = [];
+    _outgoingFriendRequests = [];
+    _notifications = [];
     _likes = [];
     _playlists = [];
     _favoriteArtists = [];

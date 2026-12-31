@@ -18,6 +18,7 @@ import '../widgets/koda_reactions.dart';
 import '../widgets/koda_track_picker_sheet.dart';
 import '../widgets/koda_voice_bubble.dart';
 import 'koda_dm_chat_screen.dart';
+import '../../profile/screens/koda_friend_profile_screen.dart';
 
 class KodaCommunityScreen extends StatefulWidget {
   final KodaStore store;
@@ -66,7 +67,7 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
   @override
   void initState() {
     super.initState();
-    _tab = widget.initialTab.clamp(0, 2).toInt();
+    _tab = widget.initialTab.clamp(0, 3).toInt();
     _loadAll();
     _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) => _loadAll(silent: true));
   }
@@ -628,7 +629,8 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
         final appTitle = switch (_tab) {
           0 => 'Личные чаты',
           1 => 'Сообщество',
-          _ => 'Эфиры Jam',
+          2 => 'Эфиры Jam',
+          _ => 'Уведомления',
         };
 
         return Scaffold(
@@ -675,8 +677,18 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                   child: Row(
                     children: [
                       _seg(p, 'Личные', _tab == 0, () => setState(() => _tab = 0)),
-                      _seg(p, 'Сообщество', _tab == 1, () => setState(() => _tab = 1)),
+                      _seg(p, 'Чат', _tab == 1, () => setState(() => _tab = 1)),
                       _seg(p, 'Эфиры', _tab == 2, () => setState(() => _tab = 2)),
+                      _seg(
+                        p,
+                        store.unreadNotificationsCount > 0 ? 'Заявки (${store.unreadNotificationsCount})' : 'События',
+                        _tab == 3,
+                        () {
+                          setState(() => _tab = 3);
+                          unawaited(store.syncCloudLibrary());
+                          unawaited(store.markNotificationsRead());
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -685,8 +697,10 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                 Expanded(child: _buildPersonalMessengerTab(p, store))
               else if (_tab == 1)
                 Expanded(child: _buildCommunitySubTab(p, store))
+              else if (_tab == 2)
+                Expanded(child: _buildRoomsTab(p, store, rooms))
               else
-                Expanded(child: _buildRoomsTab(p, store, rooms)),
+                Expanded(child: _buildNotificationsTab(p, store)),
             ],
           ),
         );
@@ -1534,6 +1548,133 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
     );
   }
 
+  Widget _buildNotificationsTab(KodaPalette p, KodaStore store) {
+    final reqs = store.incomingFriendRequests;
+    final notifs = store.notifications.where((n) => n.type != 'friend_request').toList();
+    if (reqs.isEmpty && notifs.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Text(
+            'Входящих заявок в друзья и новых уведомлений пока нет.',
+            textAlign: TextAlign.center,
+            style: KodaType.caption(p.text3, size: 13.5),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 40),
+      children: [
+        if (reqs.isNotEmpty) ...[
+          Text('ЗАЯВКИ В ДРУЗЬЯ (${reqs.length})', style: KodaType.monoStyle(p.lime, size: 10, weight: FontWeight.w800, spacing: 1.4)),
+          const SizedBox(height: 10),
+          ...reqs.map((req) {
+            final u = req.user;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: KodaCard(
+                padding: const EdgeInsets.all(14),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => KodaFriendProfileScreen(initialFriend: u, store: store, onOpenArtist: widget.onOpenArtist),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(shape: BoxShape.circle, color: p.surface2),
+                          child: ClipOval(
+                            child: u.avatarUrl.isNotEmpty
+                                ? KodaSmartImage(source: u.avatarUrl, memCacheWidth: 100)
+                                : Center(child: KodaVectorIcon(KodaIcon.profile, size: 19, color: p.text2)),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(u.displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 15, weight: FontWeight.w700)),
+                              Text('Хочет добавить вас в друзья', style: KodaType.caption(p.text2, size: 12)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: KodaTapScale(
+                            scale: 0.96,
+                            onTap: () => store.respondFriendRequest(u.tgId, accept: true),
+                            child: Container(
+                              height: 36,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(11)),
+                              child: Text('Принять', style: KodaType.title(p.onAccent, size: 13, weight: FontWeight.w700)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: KodaTapScale(
+                            scale: 0.96,
+                            onTap: () => store.respondFriendRequest(u.tgId, accept: false),
+                            child: Container(
+                              height: 36,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(11)),
+                              child: Text('Отклонить', style: KodaType.title(p.text2, size: 13, weight: FontWeight.w600)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 12),
+        ],
+        if (notifs.isNotEmpty) ...[
+          Text('СОБЫТИЯ', style: KodaType.monoStyle(p.text3, size: 10, weight: FontWeight.w800, spacing: 1.4)),
+          const SizedBox(height: 10),
+          ...notifs.map((n) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: KodaCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(shape: BoxShape.circle, color: p.surface2),
+                        child: ClipOval(
+                          child: n.fromAvatar.isNotEmpty
+                              ? KodaSmartImage(source: n.fromAvatar, memCacheWidth: 96)
+                              : Center(child: KodaVectorIcon(KodaIcon.bell, size: 16, color: p.lime)),
+                        ),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(child: Text(n.text, style: KodaType.body(p.text, size: 13.5))),
+                      Text(_fmtShortTime(n.createdAtMs), style: KodaType.monoStyle(p.text3, size: 10)),
+                    ],
+                  ),
+                ),
+              )),
+        ],
+      ],
+    );
+  }
+
   Widget _seg(KodaPalette p, String label, bool active, VoidCallback onTap) {
     return Expanded(
       child: GestureDetector(
@@ -1543,7 +1684,13 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
           height: 36,
           alignment: Alignment.center,
           decoration: BoxDecoration(color: active ? p.surface2 : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-          child: Text(label, style: KodaType.caption(active ? p.text : p.text2, size: 13, weight: active ? FontWeight.w700 : FontWeight.w500)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label, maxLines: 1, softWrap: false, style: KodaType.caption(active ? p.text : p.text2, size: 12.5, weight: active ? FontWeight.w700 : FontWeight.w500)),
+            ),
+          ),
         ),
       ),
     );

@@ -769,6 +769,8 @@ class KodaFriendProfile {
   final List<KodaArtist> favoriteArtists;
   final List<KodaPlaylist> playlists;
   final bool isFriend;
+  final bool requestSent;
+  final bool requestReceived;
   final int? tasteMatch;
   final bool hideLikes;
   final bool hidePlaylists;
@@ -783,6 +785,8 @@ class KodaFriendProfile {
     this.favoriteArtists = const [],
     this.playlists = const [],
     this.isFriend = false,
+    this.requestSent = false,
+    this.requestReceived = false,
     this.tasteMatch,
     this.hideLikes = false,
     this.hidePlaylists = false,
@@ -2163,6 +2167,65 @@ class KodaNewsPost {
         text: (j['text'] ?? '').toString(),
         tag: (j['tag'] ?? 'KODA').toString(),
         track: j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : null,
+        createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
+      );
+}
+
+class KodaFriendRequest {
+  final KodaFriend user;
+  final int createdAtMs;
+
+  const KodaFriendRequest({
+    required this.user,
+    this.createdAtMs = 0,
+  });
+
+  factory KodaFriendRequest.fromJson(Map<String, dynamic> j) => KodaFriendRequest(
+        user: KodaFriend.fromJson(j),
+        createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
+      );
+}
+
+class KodaNotificationItem {
+  final String id;
+  final String type; // 'friend_request' | 'friend_accepted' | 'info'
+  final int fromTgId;
+  final String fromName;
+  final String fromAvatar;
+  final String text;
+  final bool read;
+  final int createdAtMs;
+
+  const KodaNotificationItem({
+    required this.id,
+    required this.type,
+    this.fromTgId = 0,
+    this.fromName = '',
+    this.fromAvatar = '',
+    required this.text,
+    this.read = false,
+    this.createdAtMs = 0,
+  });
+
+  KodaNotificationItem copyWith({bool? read}) => KodaNotificationItem(
+        id: id,
+        type: type,
+        fromTgId: fromTgId,
+        fromName: fromName,
+        fromAvatar: fromAvatar,
+        text: text,
+        read: read ?? this.read,
+        createdAtMs: createdAtMs,
+      );
+
+  factory KodaNotificationItem.fromJson(Map<String, dynamic> j) => KodaNotificationItem(
+        id: (j['id'] ?? '').toString(),
+        type: (j['type'] ?? 'info').toString(),
+        fromTgId: (j['from_tg_id'] is num) ? (j['from_tg_id'] as num).toInt() : 0,
+        fromName: (j['from_name'] ?? '').toString(),
+        fromAvatar: (j['from_avatar'] ?? '').toString(),
+        text: (j['text'] ?? '').toString(),
+        read: j['read'] == true,
         createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
       );
 }

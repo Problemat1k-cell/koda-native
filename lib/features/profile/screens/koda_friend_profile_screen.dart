@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/koda_theme.dart';
@@ -118,6 +119,8 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
         final d = _data;
         final friend = d?.friend ?? widget.initialFriend;
         final isFr = widget.store.isFriend(friend.tgId) || (d?.isFriend == true);
+        final isReqReceived = !isFr && (widget.store.hasIncomingRequestFrom(friend.tgId) || (d?.requestReceived == true));
+        final isReqSent = !isFr && !isReqReceived && (widget.store.isOutgoingRequestSent(friend.tgId) || (d?.requestSent == true));
         final banner = bannerThemeById(friend.bannerTheme);
         final np = friend.nowPlaying;
         final isLive = np != null && np.isPlaying && np.isFresh;
@@ -252,24 +255,64 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                           ],
                           const SizedBox(height: 16),
 
-                          KodaTapScale(
-                            scale: 0.97,
-                            onTap: () => widget.store.toggleFriend(friend.tgId, add: !isFr),
-                            child: Container(
-                              width: double.infinity,
-                              height: 44,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: isFr ? p.surface : p.accent,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: isFr ? p.borderHi : p.accent, width: 0.8),
-                              ),
-                              child: Text(
-                                isFr ? 'В друзьях' : 'Добавить в друзья',
-                                style: KodaType.title(isFr ? p.text : p.onAccent, size: 14, weight: FontWeight.w700),
+                          if (isReqReceived)
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: KodaTapScale(
+                                    scale: 0.97,
+                                    onTap: () async {
+                                      await widget.store.respondFriendRequest(friend.tgId, accept: true);
+                                      unawaited(_load());
+                                    },
+                                    child: Container(
+                                      height: 44,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(999)),
+                                      child: Text('Принять заявку', style: KodaType.title(p.onAccent, size: 14, weight: FontWeight.w700)),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: KodaTapScale(
+                                    scale: 0.97,
+                                    onTap: () async {
+                                      await widget.store.respondFriendRequest(friend.tgId, accept: false);
+                                      unawaited(_load());
+                                    },
+                                    child: Container(
+                                      height: 44,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(999), border: Border.all(color: p.borderHi, width: 0.8)),
+                                      child: Text('Отклонить', style: KodaType.title(p.text2, size: 14, weight: FontWeight.w600)),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            KodaTapScale(
+                              scale: 0.97,
+                              onTap: () async {
+                                await widget.store.toggleFriend(friend.tgId, add: !(isFr || isReqSent));
+                                unawaited(_load());
+                              },
+                              child: Container(
+                                width: double.infinity,
+                                height: 44,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: (isFr || isReqSent) ? p.surface : p.accent,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: (isFr || isReqSent) ? p.borderHi : p.accent, width: 0.8),
+                                ),
+                                child: Text(
+                                  isFr ? 'В друзьях' : (isReqSent ? 'Заявка отправлена' : 'Добавить в друзья'),
+                                  style: KodaType.title((isFr || isReqSent) ? p.text : p.onAccent, size: 14, weight: FontWeight.w700),
+                                ),
                               ),
                             ),
-                          ),
                           const SizedBox(height: 10),
                           Row(
                             children: [

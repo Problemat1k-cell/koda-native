@@ -1,7 +1,7 @@
 name: koda_native
-description: KODA Music v6.6.0 — Custom & Animated Stickers + GIFs, Hold-to-Record Voice + Speech-to-Text, Reactions, Deep Chat Themes & Settings Icons
+description: KODA Music v6.7.0 — Friend Requests & Notifications, Built-In Animated/Static Stickers & GIFs, Compact Chat/Profile Editors & Cinema Recap
 publish_to: 'none'
-version: 6.6.0+660
+version: 6.7.0+670
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

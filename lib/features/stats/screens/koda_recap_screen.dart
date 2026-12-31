@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
-import '../../../core/ui/koda_dot_matrix_cover.dart';
 import '../../../core/ui/koda_icons.dart';
 import '../../../core/ui/koda_logo.dart';
 import '../../../core/ui/koda_surface.dart';
@@ -17,12 +16,9 @@ import '../../../data/models/koda_models.dart';
 import '../../../data/services/koda_secure_storage.dart';
 import '../../../state/koda_store.dart';
 
-/// KODA v6.4 Magazine Poster Recap (5 Visually Distinct Slides):
-/// 0: Kinetic Wave Rings + Animated Minute Counter + Smooth Curved Rhythm Spline
-/// 1: Editorial Artist #1 Magazine Cover with oversized watermark typography & glow halo
-/// 2: Hit Single #1 Showcase — tilted glossy artwork + live rotating OLED vinyl record!
-/// 3: Top-5 Poster Chart + Musical Archetype & Taste Hue Chips
-/// 4: Perforated KODA FESTIVAL PASS Concert Ticket (3x PNG Share)
+/// KODA v6.7 Editorial Cinema Recap v5:
+/// Warm, soulful, cohesive Apple-Replay × Vinyl-Magazine aesthetic built directly from
+/// your real album artwork, smooth typography, and a clean Collectible Summary Card (zero overlapping dots!).
 class KodaRecapScreen extends StatefulWidget {
   final KodaStore store;
   final bool initialYearMode;
@@ -46,16 +42,15 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
   bool _yearMode = false;
   bool _exporting = false;
 
-  String _periodTitle = 'KODA RECAP';
-  String _periodShort = 'Месяц';
-  bool _isEndOfMonthReady = true;
-  int _daysUntilReady = 0;
+  String _periodLabel = 'Декабрь';
+  String _periodCaption = 'ИТОГИ МЕСЯЦА';
   int _totalMinutes = 0;
   int _avgMinPerDay = 0;
   int _tracksCount = 0;
   int _uniqueArtists = 0;
   List<int> _rhythmCounts = const [0, 0, 0, 0];
   String _peakWindowLabel = 'Вечерний поток';
+  String _soulfulLine = 'Музыка шла с тобой в такт каждый день.';
   String _topArtistName = 'Твой фаворит';
   String _topArtistCover = '';
   int _topArtistMin = 0;
@@ -64,15 +59,16 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
   KodaTrack? _topArtistBestTrack;
   List<({KodaTrack track, int plays})> _topTracks = const [];
   List<({String name, int pct})> _topGenres = const [];
-  String _personaTitle = 'Куратор вайба';
+  String _personaTitle = 'Куратор атмосферы';
   String _personaSubtitle = '';
 
-  static const _slidePalettes = [
-    [Color(0xFFC5FB06), Color(0xFF00E5A0), Color(0xFF080D0B)], // Slide 0: Acid Lime + Emerald
-    [Color(0xFFFF3D8B), Color(0xFF7B2FFF), Color(0xFF0E0614)], // Slide 1: Magenta + Electric Violet
-    [Color(0xFF38BDF8), Color(0xFF2563EB), Color(0xFF050B16)], // Slide 2: Ice Cyan + Cobalt Vinyl
-    [Color(0xFFFF7A2F), Color(0xFFF43F5E), Color(0xFF14080A)], // Slide 3: Solar Orange + Crimson
-    [Color(0xFFC5FB06), Color(0xFF818CF8), Color(0xFF07090F)], // Slide 4: Festival Ticket
+  // Refined Editorial Cinema Tints (deep velvet, warm amber, twilight indigo, burgundy rose, obsidian gold)
+  static const _cinematicTints = [
+    (Color(0xFF1F2B28), Color(0xFFD9F99D)), // 0: Deep Pine + Soft Warm Lime
+    (Color(0xFF2B1C2E), Color(0xFFF9A8D4)), // 1: Velvet Plum + Rose Gold
+    (Color(0xFF162238), Color(0xFF7DD3FC)), // 2: Midnight Indigo + Ice Silver
+    (Color(0xFF2E1E19), Color(0xFFFDBA74)), // 3: Warm Espresso + Sunset Amber
+    (Color(0xFF181A24), Color(0xFFE2E8F0)), // 4: Obsidian Slate + Platinum
   ];
 
   @override
@@ -81,11 +77,11 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     _yearMode = widget.initialYearMode;
     _computeStats();
     _startRecapSoundtrack();
-    _vinylSpinCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 9))..repeat();
+    _vinylSpinCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 12))..repeat();
     _progCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 7))
       ..addStatusListener((st) {
-        if (st == AnimationStatus.completed && mounted) {
-          if (_slide < _slideCount - 1) _goTo(_slide + 1);
+        if (st == AnimationStatus.completed && mounted && _slide < _slideCount - 1) {
+          _goTo(_slide + 1);
         }
       })
       ..forward();
@@ -102,12 +98,10 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     if (_topTracks.isEmpty) return;
     final soundtrack = _topTracks.map((e) => e.track).toList();
     final cur = widget.store.currentTrack;
-    final alreadyPlayingTop = widget.store.isPlaying && cur != null && soundtrack.any((t) => t.trackKey == cur.trackKey);
-    if (!alreadyPlayingTop) {
+    final already = widget.store.isPlaying && cur != null && soundtrack.any((t) => t.trackKey == cur.trackKey);
+    if (!already) {
       Future<void>.microtask(() {
-        if (mounted) {
-          widget.store.playTracks(soundtrack, 0, contextLabel: 'KODA Recap · $_periodShort');
-        }
+        if (mounted) widget.store.playTracks(soundtrack, 0, contextLabel: 'Итоги · $_periodLabel');
       });
     }
   }
@@ -129,23 +123,21 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
         .toList();
     final now = DateTime.now();
     final period = widget.store.currentRecapPeriod;
-    _isEndOfMonthReady = period.isEndOfMonthReady;
-    _daysUntilReady = period.daysUntilReady;
 
     List<KodaHistoryEntry> used;
     if (_yearMode) {
       final yStart = DateTime(now.year, 1, 1).millisecondsSinceEpoch;
       final yearEntries = all.where((e) => e.playedAtMs >= yStart).toList();
       used = yearEntries.length >= 3 ? yearEntries : all;
-      _periodShort = '${now.year}';
-      _periodTitle = 'ИТОГИ ${now.year}';
+      _periodLabel = '${now.year}';
+      _periodCaption = 'ИТОГИ ГОДА ${now.year}';
     } else {
       final startMs = DateTime(period.year, period.month, 1).millisecondsSinceEpoch;
       final endMs = DateTime(period.year, period.month + 1, 1).millisecondsSinceEpoch;
       final monthEntries = all.where((e) => e.playedAtMs >= startMs && e.playedAtMs < endMs).toList();
       used = monthEntries.length >= 3 ? monthEntries : all;
-      _periodShort = period.monthLabel;
-      _periodTitle = _isEndOfMonthReady ? 'ИТОГИ · ${period.monthLabel.toUpperCase()}' : 'ПРЕВЬЮ · ${period.monthLabel.toUpperCase()}';
+      _periodLabel = period.monthLabel;
+      _periodCaption = 'ИТОГИ · ${period.monthLabel.toUpperCase()}';
     }
 
     int totalSec = 0;
@@ -157,23 +149,20 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     final trackPlays = <String, int>{};
     final trackObj = <String, KodaTrack>{};
     final genreCounts = <String, int>{};
-    int morningCount = 0;
-    int dayCount = 0;
-    int eveningCount = 0;
-    int nightCount = 0;
+    int morning = 0, day = 0, evening = 0, night = 0;
 
     for (final e in used) {
       totalSec += e.listenedSec;
       final dt = DateTime.fromMillisecondsSinceEpoch(e.playedAtMs);
       activeDays.add('${dt.year}-${dt.month}-${dt.day}');
       if (dt.hour >= 23 || dt.hour < 5) {
-        nightCount++;
+        night++;
       } else if (dt.hour < 12) {
-        morningCount++;
+        morning++;
       } else if (dt.hour < 18) {
-        dayCount++;
+        day++;
       } else {
-        eveningCount++;
+        evening++;
       }
       final art = e.track.primaryArtist.trim();
       final tk = e.track.trackKey;
@@ -194,16 +183,20 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     _avgMinPerDay = activeDays.isEmpty ? 0 : (_totalMinutes / activeDays.length).round().clamp(1, 1440).toInt();
     _tracksCount = used.length;
     _uniqueArtists = artistSec.length;
-    _rhythmCounts = [morningCount, dayCount, eveningCount, nightCount];
+    _rhythmCounts = [morning, day, evening, night];
 
-    if (nightCount >= eveningCount && nightCount >= dayCount && nightCount >= morningCount) {
-      _peakWindowLabel = 'Ночной эфир';
-    } else if (eveningCount >= dayCount && eveningCount >= morningCount) {
-      _peakWindowLabel = 'Вечерний поток';
-    } else if (morningCount >= dayCount) {
+    if (night >= evening && night >= day && night >= morning) {
+      _peakWindowLabel = 'После полуночи';
+      _soulfulLine = 'Твоя музыка просыпалась, когда город уже засыпал.';
+    } else if (evening >= day && evening >= morning) {
+      _peakWindowLabel = 'Вечерний свет';
+      _soulfulLine = 'Самые тёплые треки звучали на закате и под вечерние огни.';
+    } else if (morning >= day) {
       _peakWindowLabel = 'Утренний старт';
+      _soulfulLine = 'Каждый день начинался с правильного ритма в наушниках.';
     } else {
-      _peakWindowLabel = 'Дневной ритм';
+      _peakWindowLabel = 'Дневной поток';
+      _soulfulLine = 'Музыка держала твой темп и настроение весь день напролёт.';
     }
 
     final sortedArts = artistSec.keys.toList()..sort((a, b) => (artistSec[b] ?? 0).compareTo(artistSec[a] ?? 0));
@@ -236,28 +229,28 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     final genreTotal = genreCounts.values.fold<int>(0, (a, b) => a + b);
     final sortedGenres = genreCounts.keys.toList()..sort((a, b) => (genreCounts[b] ?? 0).compareTo(genreCounts[a] ?? 0));
     _topGenres = sortedGenres.take(4).map((g) {
-      final int pct = genreTotal > 0 ? (((genreCounts[g] ?? 0) / genreTotal) * 100).round().clamp(5, 100).toInt() : 25;
+      final pct = genreTotal > 0 ? (((genreCounts[g] ?? 0) / genreTotal) * 100).round().clamp(5, 100).toInt() : 25;
       return (name: g, pct: pct);
     }).toList();
 
-    final diversityRatio = _tracksCount > 0 ? (_uniqueArtists / _tracksCount) : 0.0;
-    if (nightCount >= eveningCount && nightCount > 0) {
+    final diversity = _tracksCount > 0 ? (_uniqueArtists / _tracksCount) : 0.0;
+    if (night >= evening && night > 0) {
       _personaTitle = 'Ночной архитектор';
-      _personaSubtitle = 'Твой пик — после заката. Атмосфера и глубина звука важнее простого фона.';
-    } else if (diversityRatio >= 0.62) {
-      _personaTitle = 'Охотник за звуком';
-      _personaSubtitle = 'Постоянный поиск новых артистов и редких треков вместо заезженных хитов.';
+      _personaSubtitle = 'Ты ищешь в треках глубину и послевкусие, а не просто фоновый шум.';
+    } else if (diversity >= 0.62) {
+      _personaTitle = 'Искатель редкого звука';
+      _personaSubtitle = 'Десятки разных артистов — тебе важно открывать новое и ловить свежий вайб.';
     } else if (_topArtistSharePct >= 25) {
-      _personaTitle = 'Верный фанат';
-      _personaSubtitle = 'Когда находишь свой звук — слушаешь его на репите до последней секунды.';
+      _personaTitle = 'Верный слушатель';
+      _personaSubtitle = 'Если артист попал в сердце — он остаётся на повторе до последнего аккорда.';
     } else {
-      _personaTitle = 'Куратор вайба';
-      _personaSubtitle = 'Точный баланс любимой классики и свежих открытий.';
+      _personaTitle = 'Куратор атмосферы';
+      _personaSubtitle = 'Тонкий баланс между проверенной классикой и неожиданными находками.';
     }
   }
 
   void _goTo(int next) {
-    final int target = next.clamp(0, _slideCount - 1).toInt();
+    final target = next.clamp(0, _slideCount - 1).toInt();
     widget.store.hapticSelection();
     setState(() => _slide = target);
     _progCtrl.forward(from: 0.0);
@@ -278,23 +271,23 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
       final outFile = File('${dir.path}/koda_recap_${DateTime.now().millisecondsSinceEpoch}.png');
       await outFile.writeAsBytes(byteData.buffer.asUint8List(), flush: true);
 
-      final text = 'Мои итоги KODA ($_periodShort): $_totalMinutes мин · Артист #1: $_topArtistName · $_personaTitle';
+      final text = 'Мои итоги KODA ($_periodLabel): $_totalMinutes мин · Артист #1: $_topArtistName';
       final shared = await KodaSecureStorage.shareImageFile(outFile.path, text: text);
       if (!shared) {
         await Clipboard.setData(ClipboardData(text: text));
         widget.store.showToast('Итоги скопированы в буфер');
       }
     } catch (_) {
-      widget.store.showToast('Не удалось сохранить постер');
+      widget.store.showToast('Не удалось сохранить открытку');
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
-  String _backdropCoverForSlide(int s) {
+  String _backdropCover(int s) {
     if (s == 1 && _topArtistCover.startsWith('http')) return _topArtistCover;
     if (_topTracks.isNotEmpty) {
-      final int idx = s.clamp(0, _topTracks.length - 1).toInt();
+      final idx = s.clamp(0, _topTracks.length - 1).toInt();
       if (_topTracks[idx].track.cover.startsWith('http')) return _topTracks[idx].track.cover;
       if (_topTracks.first.track.cover.startsWith('http')) return _topTracks.first.track.cover;
     }
@@ -305,14 +298,11 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
   Widget build(BuildContext context) {
     final topPad = MediaQuery.of(context).padding.top;
     final botPad = MediaQuery.of(context).padding.bottom;
-    final pal = _slidePalettes[_slide.clamp(0, _slidePalettes.length - 1).toInt()];
-    final accent = pal[0];
-    final accent2 = pal[1];
-    final bgDark = pal[2];
-    final bgCover = _backdropCoverForSlide(_slide);
+    final (baseTone, highlight) = _cinematicTints[_slide.clamp(0, _cinematicTints.length - 1).toInt()];
+    final bgImg = _backdropCover(_slide);
 
     return Scaffold(
-      backgroundColor: bgDark,
+      backgroundColor: const Color(0xFF07080B),
       body: GestureDetector(
         onLongPressStart: (_) => _progCtrl.stop(),
         onLongPressEnd: (_) => _progCtrl.forward(),
@@ -327,33 +317,28 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // 1. Vibrant Kinetic Poster Gradient + Blurred Cover + Animated Sonic Rings
+            // 1. Deep Atmospheric Blurred Artwork Canvas (real emotion & color depth!)
             AnimatedContainer(
-              duration: const Duration(milliseconds: 560),
+              duration: const Duration(milliseconds: 620),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: _slide.isEven ? Alignment.topLeft : Alignment.topRight,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    accent2.withValues(alpha: 0.56),
-                    bgDark,
-                    const Color(0xFF040507),
-                  ],
-                  stops: const [0.0, 0.58, 1.0],
+                gradient: RadialGradient(
+                  center: _slide.isEven ? const Alignment(-0.4, -0.55) : const Alignment(0.45, -0.45),
+                  radius: 1.35,
+                  colors: [baseTone, const Color(0xFF090A0F), const Color(0xFF050608)],
                 ),
               ),
             ),
-            if (bgCover.startsWith('http'))
+            if (bgImg.startsWith('http'))
               AnimatedSwitcher(
-                duration: const Duration(milliseconds: 540),
+                duration: const Duration(milliseconds: 600),
                 child: SizedBox.expand(
-                  key: ValueKey('bg_$bgCover'),
+                  key: ValueKey('cinema_$bgImg'),
                   child: Opacity(
-                    opacity: 0.22,
+                    opacity: 0.38,
                     child: ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 42, sigmaY: 42),
+                      imageFilter: ui.ImageFilter.blur(sigmaX: 54, sigmaY: 54),
                       child: CachedNetworkImage(
-                        imageUrl: kodaResolveImageUrl(bgCover),
+                        imageUrl: kodaResolveImageUrl(bgImg),
                         httpHeaders: kKodaImageHeaders,
                         fit: BoxFit.cover,
                         memCacheWidth: 160,
@@ -363,20 +348,30 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
                   ),
                 ),
               ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _SonicPosterRingsPainter(accent: accent, accent2: accent2, slideIndex: _slide),
+            // Cinema Vignette Scrim
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.42),
+                      Colors.black.withValues(alpha: 0.18),
+                      Colors.black.withValues(alpha: 0.72),
+                    ],
+                    stops: const [0.0, 0.45, 1.0],
+                  ),
                 ),
               ),
             ),
 
-            // 2. Story Header + Active Slide
+            // 2. Story Progress + Controls + Active Chapter
             SafeArea(
               top: false,
               bottom: false,
               child: Padding(
-                padding: EdgeInsets.fromLTRB(20, topPad + 10, 20, botPad + 20),
+                padding: EdgeInsets.fromLTRB(22, topPad + 10, 22, botPad + 20),
                 child: Column(
                   children: [
                     AnimatedBuilder(
@@ -386,38 +381,36 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
                           final fill = i < _slide ? 1.0 : (i == _slide ? _progCtrl.value : 0.0);
                           return Expanded(
                             child: Container(
-                              height: 3.2,
+                              height: 2.6,
                               margin: EdgeInsets.only(right: i == _slideCount - 1 ? 0 : 5),
-                              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.20), borderRadius: BorderRadius.circular(999)),
+                              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(999)),
                               child: FractionallySizedBox(
                                 alignment: Alignment.centerLeft,
                                 widthFactor: fill.clamp(0.0, 1.0).toDouble(),
-                                child: Container(
-                                  decoration: BoxDecoration(color: i == _slide ? accent : Colors.white, borderRadius: BorderRadius.circular(999)),
-                                ),
+                                child: Container(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999))),
                               ),
                             ),
                           );
                         }),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     Row(
                       children: [
-                        KodaLogoMark(size: 18, letterColor: Colors.white, dotColor: accent),
-                        const SizedBox(width: 8),
+                        const KodaLogoMark(size: 17, letterColor: Colors.white, dotColor: Colors.white),
+                        const SizedBox(width: 10),
                         Container(
                           padding: const EdgeInsets.all(2.5),
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.34),
+                            color: Colors.white.withValues(alpha: 0.09),
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.7),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 0.7),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              _modeChip('Месяц', !_yearMode, accent, () => _switchMode(false)),
-                              _modeChip('Год ${DateTime.now().year}', _yearMode, accent, () => _switchMode(true)),
+                              _modeBtn('Месяц', !_yearMode, () => _switchMode(false)),
+                              _modeBtn('${DateTime.now().year}', _yearMode, () => _switchMode(true)),
                             ],
                           ),
                         ),
@@ -432,14 +425,14 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
                               onTap: widget.store.togglePlayPause,
                               child: Container(
                                 height: 30,
-                                constraints: const BoxConstraints(maxWidth: 112),
-                                padding: const EdgeInsets.symmetric(horizontal: 9),
-                                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.34), borderRadius: BorderRadius.circular(999)),
+                                constraints: const BoxConstraints(maxWidth: 118),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(999)),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    KodaMiniWaveBars(playing: widget.store.isPlaying, color: accent, height: 10),
-                                    const SizedBox(width: 5),
+                                    KodaMiniWaveBars(playing: widget.store.isPlaying, color: highlight, height: 10),
+                                    const SizedBox(width: 6),
                                     Flexible(child: Text(cur.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(Colors.white, size: 10.5, weight: FontWeight.w600))),
                                   ],
                                 ),
@@ -454,25 +447,31 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
                           child: Container(
                             width: 34,
                             height: 34,
-                            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.34), shape: BoxShape.circle),
+                            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.10), shape: BoxShape.circle),
                             child: const Center(child: KodaVectorIcon(KodaIcon.close, size: 15, color: Colors.white)),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     Expanded(
                       child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 360),
-                        switchInCurve: Curves.easeOutQuart,
+                        duration: const Duration(milliseconds: 380),
+                        switchInCurve: Curves.easeOutCubic,
                         transitionBuilder: (child, anim) => FadeTransition(
                           opacity: anim,
-                          child: ScaleTransition(
-                            scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
+                          child: SlideTransition(
+                            position: Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero).animate(anim),
                             child: child,
                           ),
                         ),
-                        child: _buildSlide(_slide, accent, accent2),
+                        child: switch (_slide) {
+                          0 => _buildChapter0Time(highlight),
+                          1 => _buildChapter1Artist(highlight),
+                          2 => _buildChapter2HitTrack(highlight),
+                          3 => _buildChapter3TopFive(highlight),
+                          _ => _buildChapter4Postcard(highlight, baseTone),
+                        },
                       ),
                     ),
                   ],
@@ -485,59 +484,41 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     );
   }
 
-  Widget _modeChip(String label, bool active, Color accent, VoidCallback onTap) {
+  Widget _modeBtn(String label, bool active, VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(color: active ? accent : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-        child: Text(
-          label,
-          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: active ? (accent.computeLuminance() > 0.45 ? Colors.black : Colors.white) : Colors.white70),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+        decoration: BoxDecoration(color: active ? Colors.white : Colors.transparent, borderRadius: BorderRadius.circular(999)),
+        child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: active ? Colors.black : Colors.white70)),
       ),
     );
   }
 
-  Widget _buildSlide(int idx, Color accent, Color accent2) {
-    switch (idx) {
-      case 0:
-        return _buildSlide0Soundwave(accent, accent2);
-      case 1:
-        return _buildSlide1ArtistMagazine(accent, accent2);
-      case 2:
-        return _buildSlide2HitVinyl(accent, accent2);
-      case 3:
-        return _buildSlide3Top5AndPersona(accent, accent2);
-      default:
-        return _buildSlide4ConcertTicket(accent, accent2);
-    }
-  }
-
-  /// SLIDE 0: Giant Acid Counter + Curved Spline Rhythm Wave!
-  Widget _buildSlide0Soundwave(Color accent, Color accent2) {
+  /// CHAPTER 0: Poetic Time & Daily Flow
+  Widget _buildChapter0Time(Color hi) {
     const labels = ['Утро', 'День', 'Вечер', 'Ночь'];
+    final hours = _totalMinutes ~/ 60;
+    final remMin = _totalMinutes % 60;
+    final subTime = hours >= 1 ? '$hours ч $remMin мин вместе с музыкой' : 'В ритме любимых треков';
+
     return Column(
-      key: ValueKey('s0_$_yearMode'),
+      key: ValueKey('c0_$_yearMode'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Spacer(),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(999)),
-          child: Text(
-            _yearMode ? _periodTitle : (_isEndOfMonthReady ? _periodTitle : 'ПРЕВЬЮ · ЕЩЁ $_daysUntilReady ДН.'),
-            style: KodaType.monoStyle(Colors.black, size: 10.5, weight: FontWeight.w800, spacing: 1.6),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text('ТВОЙ ПУЛЬС\nВ ЭФИРЕ', style: TextStyle(fontFamily: KodaType.display, fontSize: 22, fontWeight: FontWeight.w800, height: 1.05, color: Colors.white.withValues(alpha: 0.72))),
+        Text(_periodCaption, style: KodaType.monoStyle(hi, size: 11, weight: FontWeight.w700, spacing: 2.2)),
         const SizedBox(height: 10),
+        Text(
+          _soulfulLine,
+          style: TextStyle(fontFamily: KodaType.display, fontSize: 25, fontWeight: FontWeight.w700, height: 1.22, color: Colors.white),
+        ),
+        const SizedBox(height: 22),
         TweenAnimationBuilder<double>(
-          key: ValueKey('m0_${_yearMode}_$_totalMinutes'),
+          key: ValueKey('min_${_yearMode}_$_totalMinutes'),
           tween: Tween(begin: 0, end: _totalMinutes.toDouble()),
-          duration: const Duration(milliseconds: 950),
+          duration: const Duration(milliseconds: 900),
           curve: Curves.easeOutCubic,
           builder: (_, val, __) => FittedBox(
             fit: BoxFit.scaleDown,
@@ -548,55 +529,53 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
               children: [
                 Text(
                   '${val.round()}',
-                  style: TextStyle(fontFamily: KodaType.display, fontSize: 104, fontWeight: FontWeight.w800, height: 0.88, letterSpacing: -4.5, color: Colors.white),
+                  style: TextStyle(fontFamily: KodaType.display, fontSize: 92, fontWeight: FontWeight.w800, height: 0.90, letterSpacing: -4.0, color: Colors.white),
                 ),
                 const SizedBox(width: 10),
-                Text('МИН', style: KodaType.monoStyle(accent, size: 22, weight: FontWeight.w800, spacing: 2.0)),
+                Text('минут', style: TextStyle(fontFamily: KodaType.display, fontSize: 24, fontWeight: FontWeight.w600, color: hi)),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        const SizedBox(height: 6),
+        Text(subTime, style: KodaType.body(Colors.white60, size: 13.5)),
+        const SizedBox(height: 20),
+        Row(
           children: [
-            _statPill('$_tracksCount прослушиваний', accent),
-            _statPill('$_uniqueArtists артистов', Colors.white),
-            _statPill('~$_avgMinPerDay мин/день', accent2),
+            _glassMetric('$_tracksCount', 'прослушиваний'),
+            const SizedBox(width: 8),
+            _glassMetric('$_uniqueArtists', 'артистов'),
+            const SizedBox(width: 8),
+            _glassMetric('~$_avgMinPerDayм', 'в день'),
           ],
         ),
-        const SizedBox(height: 26),
-        // Smooth Glowing Spline Wave Chart (instead of boring gray bars!)
+        const SizedBox(height: 18),
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.36),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.8),
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.11), width: 0.8),
           ),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Text('ВОЛНА ДНЯ', style: KodaType.monoStyle(Colors.white54, size: 10, weight: FontWeight.w700, spacing: 1.5)),
+                  Text('КОГДА ТЫ СЛУШАЛ', style: KodaType.monoStyle(Colors.white54, size: 9.5, weight: FontWeight.w700, spacing: 1.5)),
                   const Spacer(),
-                  Text(_peakWindowLabel, style: KodaType.caption(accent, size: 12.5, weight: FontWeight.w800)),
+                  Text(_peakWindowLabel, style: KodaType.caption(hi, size: 12, weight: FontWeight.w700)),
                 ],
               ),
               const SizedBox(height: 14),
               SizedBox(
-                height: 76,
+                height: 66,
                 width: double.infinity,
-                child: CustomPaint(
-                  painter: _RhythmSplinePainter(counts: _rhythmCounts, accent: accent, accent2: accent2),
-                ),
+                child: CustomPaint(painter: _EditorialWavePainter(counts: _rhythmCounts, color: hi)),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: labels.map((l) => Text(l, style: KodaType.caption(Colors.white60, size: 11, weight: FontWeight.w600))).toList(),
+                children: labels.map((l) => Text(l, style: KodaType.caption(Colors.white54, size: 11))).toList(),
               ),
             ],
           ),
@@ -606,200 +585,141 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     );
   }
 
-  /// SLIDE 1: Magazine Artist #1 Cover Poster with Giant Faded Watermark!
-  Widget _buildSlide1ArtistMagazine(Color accent, Color accent2) {
+  /// CHAPTER 1: Editorial Portrait of Artist #1
+  Widget _buildChapter1Artist(Color hi) {
     final bestTr = _topArtistBestTrack;
-    return Stack(
-      key: ValueKey('s1_$_yearMode'),
+    return Column(
+      key: ValueKey('c1_$_yearMode'),
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        // Giant editorial watermark behind portrait
-        Positioned(
-          top: 30,
-          left: -10,
-          right: -10,
-          child: IgnorePointer(
-            child: Text(
-              _topArtistName.toUpperCase(),
-              maxLines: 2,
-              textAlign: TextAlign.center,
-              overflow: TextOverflow.clip,
-              style: TextStyle(
-                fontFamily: KodaType.display,
-                fontSize: 66,
-                fontWeight: FontWeight.w800,
-                height: 0.92,
-                letterSpacing: -2.0,
-                color: Colors.white.withValues(alpha: 0.06),
+        Text('ГОЛОС ЭТОГО ПЕРИОДА', style: KodaType.monoStyle(hi, size: 11, weight: FontWeight.w700, spacing: 2.2)),
+        const SizedBox(height: 22),
+        Container(
+          width: 212,
+          height: 212,
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white.withValues(alpha: 0.22), width: 1.2),
+            boxShadow: [BoxShadow(color: hi.withValues(alpha: 0.26), blurRadius: 54)],
+          ),
+          child: ClipOval(
+            child: _topArtistCover.startsWith('http')
+                ? KodaSmartImage(source: _topArtistCover, memCacheWidth: 440)
+                : Container(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    child: Center(
+                      child: Text(
+                        _topArtistName.isNotEmpty ? _topArtistName[0].toUpperCase() : 'K',
+                        style: const TextStyle(fontSize: 64, fontWeight: FontWeight.w700, color: Colors.white),
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          _topArtistName,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontFamily: KodaType.display, fontSize: 36, fontWeight: FontWeight.w800, height: 1.05, letterSpacing: -1.1, color: Colors.white),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '$_topArtistSharePct% твоего эфира · $_topArtistPlays включений · $_topArtistMin мин',
+          textAlign: TextAlign.center,
+          style: KodaType.body(Colors.white70, size: 13.5),
+        ),
+        if (bestTr != null) ...[
+          const SizedBox(height: 24),
+          KodaTapScale(
+            scale: 0.97,
+            onTap: () => widget.store.playTracks([bestTr], 0, contextLabel: 'Артист #1'),
+            child: Container(
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.8),
+              ),
+              child: Row(
+                children: [
+                  KodaCoverArt(url: bestTr.cover, size: 46, radius: 11),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('ЛЮБИМЫЙ ТРЕК У АРТИСТА', style: KodaType.monoStyle(hi, size: 9.5, weight: FontWeight.w700, spacing: 1.3)),
+                        const SizedBox(height: 2),
+                        Text(bestTr.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(Colors.white, size: 15, weight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                    child: const Center(child: KodaVectorIcon(KodaIcon.play, size: 14, color: Colors.black)),
+                  ),
+                ],
               ),
             ),
           ),
-        ),
-        Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(_yearMode ? 'ЗВУК ТВОЕГО ГОДА' : 'ГЛАВНЫЙ АРТИСТ МЕСЯЦА', style: KodaType.monoStyle(accent, size: 11, weight: FontWeight.w800, spacing: 2.2)),
-            const SizedBox(height: 22),
-            Stack(
-              alignment: Alignment.center,
-              clipBehavior: Clip.none,
-              children: [
-                Transform.rotate(
-                  angle: -0.09,
-                  child: SizedBox(
-                    width: 224,
-                    height: 224,
-                    child: KodaDotMatrixCover(imageUrl: _topArtistCover, fallbackTint: accent, dotStep: 6.8, borderRadius: 36),
-                  ),
-                ),
-                Container(
-                  width: 178,
-                  height: 178,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: accent, width: 3.0),
-                    boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.48), blurRadius: 36)],
-                  ),
-                  child: ClipOval(
-                    child: _topArtistCover.startsWith('http')
-                        ? KodaSmartImage(source: _topArtistCover, memCacheWidth: 420)
-                        : Container(
-                            color: const Color(0xFF161822),
-                            child: Center(child: Text(_topArtistName.isNotEmpty ? _topArtistName[0].toUpperCase() : 'K', style: const TextStyle(fontSize: 60, fontWeight: FontWeight.w800, color: Colors.white))),
-                          ),
-                  ),
-                ),
-                Positioned(
-                  right: -6,
-                  bottom: 6,
-                  child: Transform.rotate(
-                    angle: 0.08,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-                      decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(999)),
-                      child: Text('#1 · $_topArtistSharePct% ЭФИРА', style: KodaType.monoStyle(Colors.black, size: 11, weight: FontWeight.w800)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            Text(
-              _topArtistName,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontFamily: KodaType.display, fontSize: 38, fontWeight: FontWeight.w800, height: 1.02, letterSpacing: -1.2, color: Colors.white),
-            ),
-            const SizedBox(height: 8),
-            Text('$_topArtistPlays прослушиваний · $_topArtistMin мин вместе', style: KodaType.body(Colors.white70, size: 14)),
-            if (bestTr != null) ...[
-              const SizedBox(height: 22),
-              KodaTapScale(
-                scale: 0.97,
-                onTap: () => widget.store.playTracks([bestTr], 0, contextLabel: 'KODA Recap'),
-                child: Container(
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(colors: [accent.withValues(alpha: 0.22), accent2.withValues(alpha: 0.20)]),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.22), width: 0.9),
-                  ),
-                  child: Row(
-                    children: [
-                      KodaCoverArt(url: bestTr.cover, size: 46, radius: 11),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('ЧАЩЕ ВСЕГО У АРТИСТА', style: KodaType.monoStyle(accent, size: 9.5, weight: FontWeight.w800, spacing: 1.3)),
-                            const SizedBox(height: 2),
-                            Text(bestTr.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(Colors.white, size: 15, weight: FontWeight.w700)),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-                        child: const Center(child: KodaVectorIcon(KodaIcon.play, size: 15, color: Colors.black)),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+        ],
       ],
     );
   }
 
-  /// SLIDE 2: Hit Single #1 — Tilted Glossy Cover + Live Rotating OLED Vinyl Disc!
-  Widget _buildSlide2HitVinyl(Color accent, Color accent2) {
+  /// CHAPTER 2: Hit Single #1 — Vinyl Sleeve Edition
+  Widget _buildChapter2HitTrack(Color hi) {
     final top = _topTracks.isNotEmpty ? _topTracks.first : null;
     if (top == null) {
-      return Center(child: Text('Послушай ещё пару треков — здесь появится твой хит #1', textAlign: TextAlign.center, style: KodaType.body(Colors.white70, size: 16)));
+      return Center(child: Text('Послушай ещё пару треков — здесь появится твоя главная песня', textAlign: TextAlign.center, style: KodaType.body(Colors.white70, size: 15.5)));
     }
     return Column(
-      key: ValueKey('s2_$_yearMode'),
+      key: ValueKey('c2_$_yearMode'),
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text('ГЛАВНЫЙ ТРЕК · НА РЕПИТЕ', style: KodaType.monoStyle(accent, size: 11, weight: FontWeight.w800, spacing: 2.2)),
-        const SizedBox(height: 26),
+        Text('ТРЕК, КОТОРЫЙ НЕ ОТПУСКАЛ', style: KodaType.monoStyle(hi, size: 11, weight: FontWeight.w700, spacing: 2.0)),
+        const SizedBox(height: 28),
         KodaTapScale(
           scale: 0.96,
           onTap: () => widget.store.playTracks([top.track], 0, contextLabel: 'Хит #1'),
           child: SizedBox(
-            width: 280,
+            width: 286,
             height: 204,
             child: Stack(
               alignment: Alignment.centerLeft,
               children: [
-                // Spinning OLED Vinyl peeking from right side of cover sleeve!
                 Positioned(
                   right: 4,
                   child: RotationTransition(
                     turns: _vinylSpinCtrl,
                     child: Container(
-                      width: 186,
-                      height: 186,
+                      width: 184,
+                      height: 184,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: RadialGradient(
-                          colors: [
-                            accent.withValues(alpha: 0.90),
-                            const Color(0xFF0B0D12),
-                            const Color(0xFF171A24),
-                            const Color(0xFF08090D),
-                          ],
-                          stops: const [0.18, 0.22, 0.65, 1.0],
+                          colors: [hi.withValues(alpha: 0.85), const Color(0xFF0E1015), const Color(0xFF1A1D26), const Color(0xFF090A0E)],
+                          stops: const [0.16, 0.21, 0.68, 1.0],
                         ),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.16), width: 1.0),
-                        boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.28), blurRadius: 30)],
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.9),
                       ),
-                      child: Center(
-                        child: Container(
-                          width: 20,
-                          height: 20,
-                          decoration: const BoxDecoration(color: Color(0xFF050608), shape: BoxShape.circle),
-                        ),
-                      ),
+                      child: Center(child: Container(width: 18, height: 18, decoration: const BoxDecoration(color: Color(0xFF07080B), shape: BoxShape.circle))),
                     ),
                   ),
                 ),
-                // Glossy Tilted Album Sleeve
-                Transform.rotate(
-                  angle: -0.04,
-                  child: Container(
-                    width: 194,
-                    height: 194,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
-                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.65), blurRadius: 30, offset: const Offset(10, 14))],
-                    ),
-                    child: KodaCoverArt(url: top.track.cover, size: 194, radius: 22),
+                Container(
+                  width: 196,
+                  height: 196,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.60), blurRadius: 34, offset: const Offset(10, 14))],
                   ),
+                  child: KodaCoverArt(url: top.track.cover, size: 196, radius: 20),
                 ),
               ],
             ),
@@ -811,7 +731,7 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
           textAlign: TextAlign.center,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontFamily: KodaType.display, fontSize: 32, fontWeight: FontWeight.w800, height: 1.08, letterSpacing: -0.9, color: Colors.white),
+          style: TextStyle(fontFamily: KodaType.display, fontSize: 30, fontWeight: FontWeight.w800, height: 1.10, letterSpacing: -0.8, color: Colors.white),
         ),
         const SizedBox(height: 6),
         Text(top.track.artistsDisplay, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.body(Colors.white70, size: 15.5)),
@@ -819,57 +739,49 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [accent.withValues(alpha: 0.22), accent2.withValues(alpha: 0.22)]),
+            color: Colors.white.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: accent.withValues(alpha: 0.55)),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
           ),
-          child: Text('Включён ${top.plays} раз · Тапни на обложку для старта', style: KodaType.caption(Colors.white, size: 12.5, weight: FontWeight.w700)),
+          child: Text('Ты возвращался к нему ${top.plays} раз', style: KodaType.caption(hi, size: 12.5, weight: FontWeight.w700)),
         ),
       ],
     );
   }
 
-  /// SLIDE 3: Top-5 Magazine Chart + Musical Archetype!
-  Widget _buildSlide3Top5AndPersona(Color accent, Color accent2) {
+  /// CHAPTER 3: Top-5 Chart + Musical Character
+  Widget _buildChapter3TopFive(Color hi) {
     return Column(
-      key: ValueKey('s3_$_yearMode'),
+      key: ValueKey('c3_$_yearMode'),
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4.5),
-              decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(999)),
-              child: Text(_personaTitle.toUpperCase(), style: KodaType.monoStyle(Colors.black, size: 10, weight: FontWeight.w800, spacing: 1.3)),
-            ),
-            const Spacer(),
-            Text('ТОП-5 ТРЕКОВ', style: KodaType.monoStyle(Colors.white60, size: 10.5, weight: FontWeight.w700, spacing: 1.5)),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(_personaSubtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: KodaType.body(Colors.white70, size: 13)),
-        const SizedBox(height: 14),
+        Text('ТВОЙ ТОП-5', style: KodaType.monoStyle(hi, size: 11, weight: FontWeight.w700, spacing: 2.0)),
+        const SizedBox(height: 6),
+        Text(_personaTitle, style: TextStyle(fontFamily: KodaType.display, fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
+        const SizedBox(height: 4),
+        Text(_personaSubtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: KodaType.caption(Colors.white60, size: 12.5)),
+        const SizedBox(height: 16),
         ...List.generate(_topTracks.length, (i) {
           final item = _topTracks[i];
-          final isFirst = i == 0;
+          final first = i == 0;
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: KodaTapScale(
-              scale: 0.97,
-              onTap: () => widget.store.playTracks(_topTracks.map((e) => e.track).toList(), i, contextLabel: 'Топ-5 Recap'),
+              scale: 0.98,
+              onTap: () => widget.store.playTracks(_topTracks.map((e) => e.track).toList(), i, contextLabel: 'Топ-5'),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: isFirst ? accent.withValues(alpha: 0.18) : Colors.black.withValues(alpha: 0.34),
+                  color: first ? Colors.white.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.05),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: isFirst ? accent.withValues(alpha: 0.55) : Colors.white.withValues(alpha: 0.10), width: 0.8),
+                  border: Border.all(color: first ? hi.withValues(alpha: 0.45) : Colors.white.withValues(alpha: 0.08), width: 0.8),
                 ),
                 child: Row(
                   children: [
-                    SizedBox(width: 26, child: Text('0${i + 1}', style: KodaType.monoStyle(isFirst ? accent : Colors.white38, size: 14, weight: FontWeight.w800))),
-                    KodaCoverArt(url: item.track.cover, size: 40, radius: 9),
-                    const SizedBox(width: 10),
+                    SizedBox(width: 24, child: Text('${i + 1}', style: KodaType.monoStyle(first ? hi : Colors.white38, size: 14, weight: FontWeight.w800))),
+                    KodaCoverArt(url: item.track.cover, size: 42, radius: 9),
+                    const SizedBox(width: 11),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -879,7 +791,7 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
                         ],
                       ),
                     ),
-                    Text('${item.plays}×', style: KodaType.monoStyle(isFirst ? accent : Colors.white70, size: 11.5, weight: FontWeight.w700)),
+                    Text('${item.plays}×', style: KodaType.monoStyle(first ? hi : Colors.white60, size: 11.5, weight: FontWeight.w700)),
                   ],
                 ),
               ),
@@ -891,111 +803,135 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
           Wrap(
             spacing: 7,
             runSpacing: 7,
-            children: _topGenres.map((g) => _statPill('${g.name} · ${g.pct}%', accent2)).toList(),
+            children: _topGenres.map((g) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(999), border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 0.7)),
+              child: Text('${g.name} · ${g.pct}%', style: KodaType.caption(Colors.white70, size: 11.5, weight: FontWeight.w600)),
+            )).toList(),
           ),
         ],
       ],
     );
   }
 
-  /// SLIDE 4: Perforated Concert-Ticket KODA PASS (3x PNG Share!)
-  Widget _buildSlide4ConcertTicket(Color accent, Color accent2) {
+  /// CHAPTER 4: Clean Collectible Postcard (ZERO overlapping dots on text!)
+  Widget _buildChapter4Postcard(Color hi, Color baseTone) {
     final prof = widget.store.profile;
+    final heroCover = _topTracks.isNotEmpty && _topTracks.first.track.cover.startsWith('http')
+        ? _topTracks.first.track.cover
+        : _topArtistCover;
+
     return Column(
-      key: ValueKey('s4_$_yearMode'),
+      key: ValueKey('c4_$_yearMode'),
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         RepaintBoundary(
           key: _summaryCardKey,
-          child: ClipPath(
-            clipper: _TicketClipper(notchRadius: 14, notchPosRatio: 0.62),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color.lerp(const Color(0xFF141724), accent2, 0.28)!,
-                    const Color(0xFF0A0C12),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.18), width: 1.0),
+          child: Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(const Color(0xFF151822), baseTone, 0.70)!,
+                  const Color(0xFF0A0B10),
+                ],
               ),
-              child: Stack(
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1.0),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.55), blurRadius: 34, offset: const Offset(0, 14))],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Positioned(top: 0, left: 0, right: 0, child: KodaDotMatrixAura(color: accent, height: 105, step: 8.5)),
-                  Padding(
-                    padding: const EdgeInsets.all(22),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  // Crisp header — zero dots colliding with text!
+                  Row(
+                    children: [
+                      const KodaLogoMark(size: 16, letterColor: Colors.white, dotColor: Colors.white),
+                      const SizedBox(width: 8),
+                      Text(_periodCaption, style: KodaType.monoStyle(Colors.white60, size: 10, weight: FontWeight.w700, spacing: 1.8)),
+                      const Spacer(),
+                      if (prof != null && prof.displayName.isNotEmpty)
+                        Flexible(
+                          child: Text(
+                            prof.username.isNotEmpty ? prof.username : prof.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: KodaType.caption(hi, size: 11.5, weight: FontWeight.w700),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Clean Hero Block: Real Artwork + Artist #1 + Archetype
+                  Row(
+                    children: [
+                      KodaCoverArt(url: heroCover, size: 74, radius: 16, fallbackArtist: _topArtistName, fallbackTitle: _periodLabel),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            KodaLogoMark(size: 18, letterColor: Colors.white, dotColor: accent),
-                            const SizedBox(width: 8),
-                            Text('KODA PASS · $_periodTitle', style: KodaType.monoStyle(Colors.white70, size: 10, weight: FontWeight.w800, spacing: 1.7)),
-                            const Spacer(),
-                            Text(prof?.displayName ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(accent, size: 11, weight: FontWeight.w700)),
+                            Text('АРТИСТ #1', style: KodaType.monoStyle(hi, size: 9.5, weight: FontWeight.w700, spacing: 1.4)),
+                            const SizedBox(height: 2),
+                            Text(_topArtistName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: KodaType.display, fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
+                            const SizedBox(height: 2),
+                            Text(_personaTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(Colors.white60, size: 12.5)),
                           ],
                         ),
-                        const SizedBox(height: 18),
-                        Row(
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Clean 3-column Stats Strip
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.7),
+                    ),
+                    child: Row(
+                      children: [
+                        _cardStat('$_totalMinutes мин', 'в эфире', hi),
+                        Container(width: 1, height: 26, color: Colors.white.withValues(alpha: 0.10)),
+                        _cardStat('$_tracksCount', 'треков', Colors.white),
+                        Container(width: 1, height: 26, color: Colors.white.withValues(alpha: 0.10)),
+                        _cardStat('$_uniqueArtists', 'артистов', Colors.white),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  if (_topTracks.isNotEmpty) ...[
+                    Text('САУНДТРЕК ПЕРИОДА', style: KodaType.monoStyle(Colors.white54, size: 9.5, weight: FontWeight.w700, spacing: 1.5)),
+                    const SizedBox(height: 9),
+                    ...List.generate(_topTracks.take(3).length, (i) {
+                      final t = _topTracks[i].track;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: Row(
                           children: [
-                            SizedBox(width: 76, height: 76, child: KodaDotMatrixCover(imageUrl: _topArtistCover, fallbackTint: accent, dotStep: 5.5, borderRadius: 18)),
-                            const SizedBox(width: 14),
+                            KodaCoverArt(url: t.cover, size: 30, radius: 7),
+                            const SizedBox(width: 10),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('АРТИСТ #1', style: KodaType.monoStyle(accent, size: 9.5, weight: FontWeight.w800, spacing: 1.4)),
-                                  const SizedBox(height: 2),
-                                  Text(_topArtistName, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.section(Colors.white).copyWith(fontSize: 22)),
-                                  const SizedBox(height: 2),
-                                  Text(_personaTitle, style: KodaType.caption(Colors.white60, size: 12.5, weight: FontWeight.w600)),
-                                ],
+                              child: Text(
+                                '${t.title} — ${t.primaryArtist}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: KodaType.body(Colors.white.withValues(alpha: 0.92), size: 13, weight: FontWeight.w600),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            _ticketStat('$_totalMinutes мин', 'в эфире', accent),
-                            const SizedBox(width: 8),
-                            _ticketStat('$_tracksCount', 'треков', Colors.white),
-                            const SizedBox(width: 8),
-                            _ticketStat('$_uniqueArtists', 'артистов', Colors.white),
-                          ],
-                        ),
-                        const SizedBox(height: 22),
-                        // Perforated dashed ticket tear line
-                        Row(
-                          children: List.generate(26, (_) => Expanded(
-                            child: Container(height: 1.2, margin: const EdgeInsets.symmetric(horizontal: 2), color: Colors.white.withValues(alpha: 0.22)),
-                          )),
-                        ),
-                        const SizedBox(height: 18),
-                        if (_topTracks.isNotEmpty) ...[
-                          Text('САУНДТРЕК ПЕРИОДА', style: KodaType.monoStyle(Colors.white54, size: 9.5, weight: FontWeight.w700, spacing: 1.5)),
-                          const SizedBox(height: 8),
-                          ...List.generate(_topTracks.take(3).length, (i) {
-                            final t = _topTracks[i].track;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 5),
-                              child: Row(
-                                children: [
-                                  Text('0${i + 1} ', style: KodaType.monoStyle(i == 0 ? accent : Colors.white54, size: 12, weight: FontWeight.w800)),
-                                  Expanded(child: Text('${t.title} — ${t.primaryArtist}', maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.body(Colors.white.withValues(alpha: 0.92), size: 13.5, weight: FontWeight.w600))),
-                                ],
-                              ),
-                            );
-                          }),
-                        ],
-                      ],
-                    ),
-                  ),
+                      );
+                    }),
+                  ],
                 ],
               ),
             ),
@@ -1003,21 +939,21 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
         ),
         const SizedBox(height: 18),
         KodaTapScale(
-          scale: 0.96,
+          scale: 0.97,
           onTap: _exporting ? null : _shareRecapCard,
           child: Container(
             width: double.infinity,
-            height: 52,
+            height: 50,
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
             child: _exporting
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
                 : const Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      KodaVectorIcon(KodaIcon.share, size: 17, color: Colors.black),
+                      KodaVectorIcon(KodaIcon.share, size: 16, color: Colors.black),
                       SizedBox(width: 8),
-                      Text('Поделиться билетом PNG', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.black)),
+                      Text('Поделиться итогами', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.black)),
                     ],
                   ),
           ),
@@ -1026,70 +962,43 @@ class _KodaRecapScreenState extends State<KodaRecapScreen> with TickerProviderSt
     );
   }
 
-  Widget _statPill(String text, Color accent) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.34),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: accent.withValues(alpha: 0.38), width: 0.8),
-      ),
-      child: Text(text, style: KodaType.caption(Colors.white, size: 12, weight: FontWeight.w700)),
-    );
-  }
-
-  Widget _ticketStat(String val, String label, Color col) {
+  Widget _glassMetric(String val, String label) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 0.7),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(val, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(col, size: 14.5, weight: FontWeight.w800)),
-            Text(label, style: KodaType.caption(Colors.white54, size: 10.5)),
+            Text(val, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(Colors.white, size: 15, weight: FontWeight.w700)),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(Colors.white54, size: 10.5)),
           ],
         ),
       ),
     );
   }
-}
 
-class _SonicPosterRingsPainter extends CustomPainter {
-  final Color accent;
-  final Color accent2;
-  final int slideIndex;
-  const _SonicPosterRingsPainter({required this.accent, required this.accent2, required this.slideIndex});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(
-      slideIndex.isEven ? size.width * 0.82 : size.width * 0.18,
-      size.height * (0.24 + (slideIndex % 3) * 0.12),
+  Widget _cardStat(String val, String label, Color col) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(val, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(col, size: 14.5, weight: FontWeight.w800)),
+          const SizedBox(height: 1),
+          Text(label, style: KodaType.caption(Colors.white54, size: 10.5)),
+        ],
+      ),
     );
-    for (int i = 1; i <= 5; i++) {
-      final r = i * 68.0;
-      canvas.drawCircle(
-        center,
-        r,
-        Paint()
-          ..color = (i.isEven ? accent : accent2).withValues(alpha: (0.12 - i * 0.018).clamp(0.02, 0.12).toDouble())
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2,
-      );
-    }
   }
-
-  @override
-  bool shouldRepaint(covariant _SonicPosterRingsPainter old) =>
-      old.accent != accent || old.accent2 != accent2 || old.slideIndex != slideIndex;
 }
 
-class _RhythmSplinePainter extends CustomPainter {
+class _EditorialWavePainter extends CustomPainter {
   final List<int> counts;
-  final Color accent;
-  final Color accent2;
-  const _RhythmSplinePainter({required this.counts, required this.accent, required this.accent2});
+  final Color color;
+  const _EditorialWavePainter({required this.counts, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1098,17 +1007,15 @@ class _RhythmSplinePainter extends CustomPainter {
     final pts = <Offset>[];
     for (int i = 0; i < 4; i++) {
       final x = (size.width / 3) * i;
-      final norm = (counts[i] / maxV).clamp(0.10, 1.0).toDouble();
-      final y = size.height - norm * (size.height - 16) - 6;
+      final norm = (counts[i] / maxV).clamp(0.12, 1.0).toDouble();
+      final y = size.height - norm * (size.height - 14) - 5;
       pts.add(Offset(x, y));
     }
-
     final line = Path()..moveTo(pts.first.dx, pts.first.dy);
     for (int i = 0; i < pts.length - 1; i++) {
       final midX = (pts[i].dx + pts[i + 1].dx) * 0.5;
       line.cubicTo(midX, pts[i].dy, midX, pts[i + 1].dy, pts[i + 1].dx, pts[i + 1].dy);
     }
-
     final fill = Path.from(line)
       ..lineTo(size.width, size.height)
       ..lineTo(0, size.height)
@@ -1119,48 +1026,24 @@ class _RhythmSplinePainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [accent.withValues(alpha: 0.34), accent2.withValues(alpha: 0.02)],
+          colors: [color.withValues(alpha: 0.28), Colors.transparent],
         ).createShader(Offset.zero & size),
     );
     canvas.drawPath(
       line,
       Paint()
-        ..shader = LinearGradient(colors: [accent2, accent]).createShader(Offset.zero & size)
+        ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.0
+        ..strokeWidth = 2.6
         ..strokeCap = StrokeCap.round,
     );
-
     for (int i = 0; i < pts.length; i++) {
-      final isPeak = counts[i] == maxV && counts[i] > 0;
-      if (isPeak) {
-        canvas.drawCircle(pts[i], 10, Paint()..color = accent.withValues(alpha: 0.25));
-      }
-      canvas.drawCircle(pts[i], isPeak ? 5.0 : 3.5, Paint()..color = isPeak ? accent : Colors.white);
+      final peak = counts[i] == maxV && counts[i] > 0;
+      if (peak) canvas.drawCircle(pts[i], 8.5, Paint()..color = color.withValues(alpha: 0.24));
+      canvas.drawCircle(pts[i], peak ? 4.5 : 3.0, Paint()..color = peak ? color : Colors.white70);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _RhythmSplinePainter old) => old.counts != counts || old.accent != accent;
-}
-
-class _TicketClipper extends CustomClipper<Path> {
-  final double notchRadius;
-  final double notchPosRatio;
-  const _TicketClipper({this.notchRadius = 14, this.notchPosRatio = 0.62});
-
-  @override
-  Path getClip(Size size) {
-    final ny = size.height * notchPosRatio;
-    final p = Path()
-      ..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(26)))
-      ..addOval(Rect.fromCircle(center: Offset(0, ny), radius: notchRadius))
-      ..addOval(Rect.fromCircle(center: Offset(size.width, ny), radius: notchRadius))
-      ..fillType = PathFillType.evenOdd;
-    return p;
-  }
-
-  @override
-  bool shouldReclip(covariant _TicketClipper old) =>
-      old.notchRadius != notchRadius || old.notchPosRatio != notchPosRatio;
+  bool shouldRepaint(covariant _EditorialWavePainter old) => old.counts != counts || old.color != color;
 }
