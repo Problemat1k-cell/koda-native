@@ -313,7 +313,7 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
                       padding: const EdgeInsets.all(10),
                       onTap: () {
                         Navigator.of(ctx).pop();
-                        widget.onOpenArtist(art.name, pic);
+                        widget.onOpenArtist?.call(art.name, pic);
                       },
                       child: Row(
                         children: [
