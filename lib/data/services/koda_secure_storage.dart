@@ -48,6 +48,17 @@ class KodaSecureStorage {
     }
   }
 
+  /// Opens native OS Share Sheet with text/link (iOS UIActivityViewController / Android ACTION_SEND chooser).
+  static Future<bool> shareText(String text, {String subject = 'KODA Music'}) async {
+    if (!isSupported || text.trim().isEmpty) return false;
+    try {
+      final ok = await _ch.invokeMethod<bool>('shareText', {'text': text, 'subject': subject});
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Opens native OS Share Sheet with an exported PNG card (iOS UIActivityViewController / Android KodaFileProvider).
   static Future<bool> shareImageFile(String filePath, {String text = ''}) async {
     if (!isSupported || filePath.isEmpty) return false;

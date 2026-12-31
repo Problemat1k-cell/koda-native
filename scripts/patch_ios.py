@@ -321,8 +321,9 @@ private final class KodaDelayLine {
   @inline(__always)
   func processAllpass(input: Float) -> Float {
     let bufOut = buffer[index]
-    let output = -input + bufOut
-    let nextVal = input + bufOut * 0.5
+    let g: Float = 0.5
+    let output = -g * input + bufOut
+    let nextVal = input + g * output
     buffer[index] = abs(nextVal) < 1e-18 ? 0 : nextVal
     index += 1
     if index >= length { index = 0 }
@@ -343,11 +344,14 @@ private final class KodaTapContext {
   private var eqL = Array(repeating: KodaBiquad(), count: 6)
   private var eqR = Array(repeating: KodaBiquad(), count: 6)
 
-  // Stereo decorrelated Schroeder/Freeverb reverb lines (4 combs + 2 allpasses per channel)
+  // Studio Hall Schroeder/Freeverb tank (6 stereo combs + 3 unity-gain allpasses + HPF/LPF silk send)
   private var combsL: [KodaDelayLine] = []
   private var combsR: [KodaDelayLine] = []
   private var apsL: [KodaDelayLine] = []
   private var apsR: [KodaDelayLine] = []
+  private var sendHpPrevX: Float = 0.0
+  private var sendHpPrevY: Float = 0.0
+  private var sendLpState: Float = 0.0
 
   // Smooth 8D / 16D spatial LFO phase
   private var panPhase: Double = 0.0
@@ -360,9 +364,9 @@ private final class KodaTapContext {
     channelCount = max(1, Int(asbd.mChannelsPerFrame))
 
     let scale = sampleRate / 44100.0
-    let baseCombs = [1116, 1188, 1277, 1356]
-    let baseAps = [556, 441]
-    let spread = Int(23.0 * scale)
+    let baseCombs = [1116, 1188, 1277, 1356, 1422, 1491]
+    let baseAps = [556, 441, 341]
+    let spread = max(12, Int(23.0 * scale))
 
     combsL = baseCombs.map { KodaDelayLine(length: Int(Double($0) * scale)) }
     combsR = baseCombs.map { KodaDelayLine(length: Int(Double($0) * scale) + spread) }
@@ -372,6 +376,9 @@ private final class KodaTapContext {
     appliedVersion = 0
     panPhase = 0
     smoothWet = 0
+    sendHpPrevX = 0
+    sendHpPrevY = 0
+    sendLpState = 0
   }
 
   func resetState() {
@@ -385,6 +392,9 @@ private final class KodaTapContext {
     for a in apsR { a.clear() }
     panPhase = 0
     smoothWet = 0
+    sendHpPrevX = 0
+    sendHpPrevY = 0
+    sendLpState = 0
   }
 
   private func syncCoeffsIfNeeded(_ snap: KodaDspSnapshot) {
@@ -425,26 +435,35 @@ private final class KodaTapContext {
     var outL = l
     var outR = r
 
-    if smoothWet > 0.004 && combsL.count == 4 && apsL.count == 2 {
-      let monoIn = (l + r) * 0.14
-      let fb: Float = 0.72 + smoothWet * 0.15
-      let damp: Float = 0.30 - smoothWet * 0.08
+    if smoothWet > 0.004 && combsL.count == 6 && apsL.count == 3 {
+      // Remove sub-bass mud (<140Hz) & harsh sibilance (>6.5kHz) from reverb send for lush, warm studio hall
+      let rawMono = (l + r) * 0.5
+      let hp = 0.980 * (sendHpPrevY + rawMono - sendHpPrevX)
+      sendHpPrevX = rawMono
+      sendHpPrevY = abs(hp) < 1e-18 ? 0 : hp
+      sendLpState += (sendHpPrevY - sendLpState) * 0.52
+      let sendIn = sendLpState * 0.085
+
+      let fb: Float = 0.68 + smoothWet * 0.16
+      let damp: Float = 0.42 - smoothWet * 0.14
 
       var wetL: Float = 0
       var wetR: Float = 0
-      for ci in 0..<4 {
-        wetL += combsL[ci].processComb(input: monoIn, feedback: fb, damp: damp)
-        wetR += combsR[ci].processComb(input: monoIn, feedback: fb, damp: damp)
+      for ci in 0..<6 {
+        wetL += combsL[ci].processComb(input: sendIn, feedback: fb, damp: damp)
+        wetR += combsR[ci].processComb(input: sendIn, feedback: fb, damp: damp)
       }
-      for ai in 0..<2 {
+      for ai in 0..<3 {
         wetL = apsL[ai].processAllpass(input: wetL)
         wetR = apsR[ai].processAllpass(input: wetR)
       }
+      let wideL = wetL * 0.82 + wetR * 0.18
+      let wideR = wetR * 0.82 + wetL * 0.18
 
-      let dryGain: Float = 1.0 - smoothWet * 0.32
-      let wetGain: Float = smoothWet * 0.68
-      outL = l * dryGain + wetL * wetGain
-      outR = r * dryGain + wetR * wetGain
+      let dryGain: Float = 1.0 - smoothWet * 0.34
+      let wetGain: Float = smoothWet * 0.82
+      outL = l * dryGain + wideL * wetGain
+      outR = r * dryGain + wideR * wetGain
     }
 
     // 3. Real 8D / 16D Constant-Power Spatial Azimuth Rotation
@@ -824,6 +843,13 @@ final class KodaSystemPlugin {
         } else {
           result(false)
         }
+      case "shareText":
+        if let args = call.arguments as? [String: Any],
+           let text = args["text"] as? String, !text.isEmpty {
+          KodaSystemPlugin.shareText(text: text, result: result)
+        } else {
+          result(false)
+        }
       case "recordAudioSnippet":
         let args = call.arguments as? [String: Any]
         let durationMs = (args?["durationMs"] as? Int) ?? 6500
@@ -893,6 +919,23 @@ final class KodaSystemPlugin {
       vc = presented
     }
     return vc
+  }
+
+  private static func shareText(text: String, result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      guard let vc = topViewController() else {
+        result(false)
+        return
+      }
+      let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+      if let pop = activity.popoverPresentationController {
+        pop.sourceView = vc.view
+        pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)
+      }
+      vc.present(activity, animated: true) {
+        result(true)
+      }
+    }
   }
 
   private static func shareImage(path: String, text: String, result: @escaping FlutterResult) {
@@ -1065,6 +1108,10 @@ final class KodaSystemPlugin {
       let linked = comps.queryItems?.first(where: { $0.name == "linked" })?.value
       let prefix = (linked != nil && !linked!.isEmpty) ? "auth_linked:" : "auth_token:"
       dispatch(action: "\(prefix)\(token)")
+      return true
+    }
+    if host == "profile" || host == "track" || host == "playlist" || host == "likes" {
+      dispatch(action: "deep_link:\(url.absoluteString)")
       return true
     }
     if !host.isEmpty {
@@ -1367,9 +1414,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.3.0</string>
+    <string>6.4.0</string>
     <key>CFBundleVersion</key>
-    <string>630</string>
+    <string>640</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../../core/theme/koda_theme.dart';
 import '../../../core/ui/koda_artwork.dart';
 import '../../../core/ui/koda_icons.dart';
 import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
+import '../../social/widgets/koda_share_sheet.dart';
 
 Future<void> showKodaAddToPlaylistSheet(BuildContext context, KodaStore store, KodaTrack track) {
   store.hapticLight();
@@ -190,8 +190,16 @@ Future<void> showKodaTrackActionsSheet(
                     label: 'Поделиться',
                     onTap: () {
                       Navigator.pop(ctx);
-                      Clipboard.setData(ClipboardData(text: '${track.artistsDisplay} — ${track.title} · KODA Music'));
-                      store.showToast('Трек скопирован');
+                      showKodaShareSheet(
+                        context,
+                        store,
+                        title: track.title,
+                        subtitle: track.artistsDisplay,
+                        coverUrl: track.cover,
+                        shareUrl: KodaShareLinks.trackUrl(track),
+                        shareText: '${track.artistsDisplay} — ${track.title} в KODA Music',
+                        trackAttachment: track,
+                      );
                     },
                   ),
                 ),

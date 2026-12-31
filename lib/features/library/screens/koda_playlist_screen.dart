@@ -8,6 +8,7 @@ import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../player/widgets/koda_mini_player.dart';
 import '../../player/widgets/koda_track_sheets.dart';
+import '../../social/widgets/koda_share_sheet.dart';
 
 class KodaPlaylistScreen extends StatefulWidget {
   final String title;
@@ -18,6 +19,7 @@ class KodaPlaylistScreen extends StatefulWidget {
   final KodaStore store;
   final String? ownPlaylistId;
   final KodaPlaylist? saveablePlaylist;
+  final bool isLikesCollection;
   final void Function(String artistName, String picture)? onOpenArtist;
 
   const KodaPlaylistScreen({
@@ -30,6 +32,7 @@ class KodaPlaylistScreen extends StatefulWidget {
     required this.store,
     this.ownPlaylistId,
     this.saveablePlaylist,
+    this.isLikesCollection = false,
     this.onOpenArtist,
   });
 
@@ -138,6 +141,40 @@ class _KodaPlaylistScreenState extends State<KodaPlaylistScreen> {
                           ),
                         );
                       },
+                    ),
+                  if (widget.isLikesCollection || widget.ownPlaylistId != null || widget.saveablePlaylist != null)
+                    IconButton(
+                      onPressed: () {
+                        final profId = widget.store.profile?.id ?? 0;
+                        if (widget.isLikesCollection) {
+                          if (profId <= 0) {
+                            widget.store.showToast('Войдите в KODA ID, чтобы делиться любимыми треками');
+                            return;
+                          }
+                          showKodaShareSheet(
+                            context,
+                            widget.store,
+                            title: 'Любимые · ${widget.store.profile?.displayName ?? 'KODA'}',
+                            subtitle: pluralTracksRu(tracks.length),
+                            coverUrl: effectiveCover,
+                            shareUrl: KodaShareLinks.likesUrl(profId),
+                            shareText: 'Мои любимые треки в KODA Music (${tracks.length})',
+                          );
+                        } else {
+                          final plId = widget.ownPlaylistId ?? widget.saveablePlaylist?.id ?? '';
+                          if (plId.isEmpty) return;
+                          showKodaShareSheet(
+                            context,
+                            widget.store,
+                            title: widget.title,
+                            subtitle: pluralTracksRu(tracks.length),
+                            coverUrl: effectiveCover,
+                            shareUrl: KodaShareLinks.playlistUrl(plId),
+                            shareText: 'Плейлист «${widget.title}» в KODA Music (${tracks.length} треков)',
+                          );
+                        }
+                      },
+                      icon: KodaVectorIcon(KodaIcon.share, size: 19, color: p.lime),
                     ),
                   if (widget.ownPlaylistId != null)
                     IconButton(

@@ -73,7 +73,7 @@ class KodaGateway {
     clientHeaderName: clientHeaderValue,
   };
 
-  static String _proxyMode = 'builtin'; // 'builtin' | 'custom' | 'off'
+  static String _proxyMode = 'off'; // 'off' | 'builtin' | 'custom'
   static String _customGateway = '';
   static String _localHttpProxy = '';
   static bool _proxyCovers = true;

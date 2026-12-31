@@ -390,11 +390,11 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
             child: _HubTile(
               icon: KodaIcon.rooms,
               iconColor: const Color(0xFFFF6B9D),
-              title: 'Комнаты',
-              subtitle: 'Эфир и чаты',
+              title: 'Чаты',
+              subtitle: 'Личные и эфир',
               onTap: () {
                 store.hapticLight();
-                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => KodaCommunityScreen(store: store, onOpenArtist: widget.onOpenArtist)));
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => KodaCommunityScreen(store: store, onOpenArtist: widget.onOpenArtist, initialTab: 0)));
               },
             ),
           ),

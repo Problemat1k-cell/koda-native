@@ -1,7 +1,7 @@
 name: koda_native
-description: KODA Music v6.3.0 — Instant Cold Start, Jam v2 & Reactions, Friends DM, Admin News, Player Redesign, Yandex-Style Recap & VLESS
+description: KODA Music v6.4.0 — Universal Share & Deep Links, Telegram-Grade Messenger, Studio Reverb, Instant Wave Prewarm & Poster Recap
 publish_to: 'none'
-version: 6.3.0+630
+version: 6.4.0+640
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

@@ -1489,10 +1489,10 @@ class KodaSettings {
     this.customBgBlur = 4.0,
     this.customBgDim = 0.48,
     this.playerStyle = 'cover',
-    this.playerBackdrop = 'ambient',
+    this.playerBackdrop = 'tint',
     this.queueStyle = 'list',
     this.playerTitleAlign = 'left',
-    this.playerScrubberStyle = 'needle',
+    this.playerScrubberStyle = 'line',
     this.playerPlayBtnShape = 'circle',
     this.showMiniCoverInPlayer = false,
     this.autoOpenPlayerOnResume = true,
@@ -1548,7 +1548,7 @@ class KodaSettings {
     this.visibilityFriends = 'all',
     this.privateSession = false,
     this.allowListenTogether = true,
-    this.proxyMode = 'builtin',
+    this.proxyMode = 'off',
     this.customProxyUrl = '',
     this.vlessKey = '',
     this.localProxyHost = '',
@@ -1784,10 +1784,14 @@ class KodaSettings {
         customBgBlur: (j['customBgBlur'] is num) ? (j['customBgBlur'] as num).toDouble().clamp(0.0, 24.0) : 4.0,
         customBgDim: (j['customBgDim'] is num) ? (j['customBgDim'] as num).toDouble().clamp(0.0, 0.85) : 0.48,
         playerStyle: (j['playerStyle'] ?? 'cover').toString(),
-        playerBackdrop: (j['playerBackdrop'] ?? 'ambient').toString(),
+        playerBackdrop: (j['defaultsMigratedV64'] != true && (j['playerBackdrop'] == null || j['playerBackdrop'] == 'ambient'))
+            ? 'tint'
+            : (j['playerBackdrop'] ?? 'tint').toString(),
         queueStyle: (j['queueStyle'] ?? 'list').toString(),
         playerTitleAlign: (j['playerTitleAlign'] ?? 'left').toString(),
-        playerScrubberStyle: (j['playerScrubberStyle'] ?? 'needle').toString(),
+        playerScrubberStyle: (j['defaultsMigratedV64'] != true && (j['playerScrubberStyle'] == null || j['playerScrubberStyle'] == 'needle'))
+            ? 'line'
+            : (j['playerScrubberStyle'] ?? 'line').toString(),
         playerPlayBtnShape: (j['playerPlayBtnShape'] ?? 'circle').toString(),
         showMiniCoverInPlayer: j['showMiniCoverInPlayer'] == true,
         autoOpenPlayerOnResume: j['autoOpenPlayerOnResume'] != false,
@@ -1853,9 +1857,9 @@ class KodaSettings {
         visibilityFriends: (j['visibilityFriends'] ?? 'all').toString(),
         privateSession: j['privateSession'] == true,
         allowListenTogether: j['allowListenTogether'] != false,
-        proxyMode: (j['proxyMigratedV59'] != true && (j['proxyMode'] == null || j['proxyMode'] == 'off'))
-            ? 'builtin'
-            : (j['proxyMode'] ?? 'builtin').toString(),
+        proxyMode: (j['defaultsMigratedV64'] != true && (j['proxyMode'] == null || j['proxyMode'] == 'builtin'))
+            ? 'off'
+            : (j['proxyMode'] ?? 'off').toString(),
         customProxyUrl: (j['customProxyUrl'] ?? '').toString(),
         vlessKey: (j['vlessKey'] ?? '').toString(),
         localProxyHost: (j['localProxyHost'] ?? '').toString(),
@@ -1957,6 +1961,7 @@ class KodaSettings {
         'waveNoRepeatsWeek': waveNoRepeatsWeek,
         'proxyCovers': proxyCovers,
         'proxyMigratedV59': true,
+        'defaultsMigratedV64': true,
         'scClientIdOverride': scClientIdOverride,
       };
 }
@@ -2126,6 +2131,8 @@ class KodaChatMessage {
   final bool isAdmin;
   final String text;
   final KodaTrack? track;
+  final String replyToSender;
+  final String replyToText;
   final int createdAtMs;
 
   const KodaChatMessage({
@@ -2136,6 +2143,8 @@ class KodaChatMessage {
     this.isAdmin = false,
     required this.text,
     this.track,
+    this.replyToSender = '',
+    this.replyToText = '',
     this.createdAtMs = 0,
   });
 
@@ -2147,6 +2156,8 @@ class KodaChatMessage {
         isAdmin: j['is_admin'] == true,
         text: (j['text'] ?? '').toString(),
         track: j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : null,
+        replyToSender: (j['reply_to_sender'] ?? '').toString(),
+        replyToText: (j['reply_to_text'] ?? '').toString(),
         createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
       );
 }

@@ -2569,13 +2569,27 @@ class KodaApiClient {
     return null;
   }
 
-  Future<List<KodaChatMessage>?> sendCommunityChat(String token, {required String text, KodaTrack? track}) async {
+  Future<List<KodaChatMessage>?> sendCommunityChat(
+    String token, {
+    required String text,
+    KodaTrack? track,
+    String replyToSender = '',
+    String replyToText = '',
+  }) async {
     try {
       final resp = await _http
           .post(
             Uri.parse('$baseUrl/api/library'),
             headers: _headers(sessionToken: token),
-            body: jsonEncode({'action': 'community_chat_send', 'payload': {'text': text, if (track != null) 'track': track.toJson()}}),
+            body: jsonEncode({
+              'action': 'community_chat_send',
+              'payload': {
+                'text': text,
+                if (track != null) 'track': track.toJson(),
+                if (replyToSender.isNotEmpty) 'reply_to_sender': replyToSender,
+                if (replyToText.isNotEmpty) 'reply_to_text': replyToText,
+              },
+            }),
           )
           .timeout(const Duration(seconds: 10));
       if (resp.statusCode == 200) {
@@ -2645,7 +2659,14 @@ class KodaApiClient {
     return const [];
   }
 
-  Future<List<KodaChatMessage>?> sendDmMessage(String token, int friendTgId, {required String text, KodaTrack? track}) async {
+  Future<List<KodaChatMessage>?> sendDmMessage(
+    String token,
+    int friendTgId, {
+    required String text,
+    KodaTrack? track,
+    String replyToSender = '',
+    String replyToText = '',
+  }) async {
     try {
       final resp = await _http
           .post(
@@ -2653,7 +2674,13 @@ class KodaApiClient {
             headers: _headers(sessionToken: token),
             body: jsonEncode({
               'action': 'dm_send',
-              'payload': {'friend_tg_id': friendTgId, 'text': text, if (track != null) 'track': track.toJson()},
+              'payload': {
+                'friend_tg_id': friendTgId,
+                'text': text,
+                if (track != null) 'track': track.toJson(),
+                if (replyToSender.isNotEmpty) 'reply_to_sender': replyToSender,
+                if (replyToText.isNotEmpty) 'reply_to_text': replyToText,
+              },
             }),
           )
           .timeout(const Duration(seconds: 10));
@@ -2661,6 +2688,65 @@ class KodaApiClient {
         final d = jsonDecode(utf8.decode(resp.bodyBytes));
         if (d is Map && d['ok'] == true && d['messages'] is List) {
           return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaChatMessage>?> deleteDmMessage(String token, int friendTgId, String msgId) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'dm_delete', 'payload': {'friend_tg_id': friendTgId, 'id': msgId}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<KodaPlaylist?> fetchSharedPlaylist(String playlistId, {String? sessionToken}) async {
+    try {
+      final resp = await _http
+          .get(
+            Uri.parse('$baseUrl/api/library?shared_playlist=${Uri.encodeQueryComponent(playlistId)}'),
+            headers: _headers(sessionToken: sessionToken),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['playlist'] is Map) {
+          return KodaPlaylist.fromJson(Map<String, dynamic>.from(d['playlist'] as Map));
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<({String authorName, List<KodaTrack> tracks})?> fetchSharedLikes(int targetTgId, {String? sessionToken}) async {
+    try {
+      final resp = await _http
+          .get(
+            Uri.parse('$baseUrl/api/library?shared_likes=$targetTgId'),
+            headers: _headers(sessionToken: sessionToken),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['shared_likes'] is Map) {
+          final sl = Map<String, dynamic>.from(d['shared_likes'] as Map);
+          final tracks = sl['tracks'] is List
+              ? (sl['tracks'] as List).whereType<Map>().map((m) => KodaTrack.fromJson(Map<String, dynamic>.from(m))).toList()
+              : const <KodaTrack>[];
+          return (authorName: (sl['author_name'] ?? 'Слушатель KODA').toString(), tracks: tracks);
         }
       }
     } catch (_) {}

@@ -14,6 +14,7 @@ import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../data/services/koda_secure_storage.dart';
 import '../../../state/koda_store.dart';
+import '../../social/widgets/koda_share_sheet.dart';
 
 /// KODA v6.2 Musical Profile Business Card:
 /// Exports an editorial 3x PNG card with avatar, handle, listening archetype, top-3 artists
@@ -47,7 +48,7 @@ class _KodaProfileCardSheetState extends State<KodaProfileCardSheet> {
   @override
   void initState() {
     super.initState();
-    _profileUrl = 'https://koda-app-otv7.vercel.app/?profile=${widget.profile.id}';
+    _profileUrl = KodaShareLinks.profileUrl(widget.profile.id);
     _qrMatrix = _KodaQrV4Encoder.encode(_profileUrl);
     _computeProfileSummary();
   }

@@ -366,6 +366,77 @@ function normalizeJamRoom(room) {
   };
 }
 
+function escapeHtml(raw) {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderKodaShareHtml({ kindLabel, title, subtitle, meta, imageUrl, deepLink, tracksHtml = '' }) {
+  const safeTitle = escapeHtml(title);
+  const safeSub = escapeHtml(subtitle);
+  const safeMeta = escapeHtml(meta);
+  const safeKind = escapeHtml(kindLabel);
+  const safeImg = sanitizeSafeUrl(imageUrl, 600);
+  const safeDeep = escapeHtml(deepLink);
+  const ogImg = safeImg || 'https://koda-app-otv7.vercel.app/icon.png';
+
+  return `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<title>${safeTitle} — KODA Music</title>
+<meta property="og:site_name" content="KODA Music"/>
+<meta property="og:title" content="${safeTitle}"/>
+<meta property="og:description" content="${safeSub}${safeMeta ? ' · ' + safeMeta : ''}"/>
+<meta property="og:image" content="${escapeHtml(ogImg)}"/>
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="theme-color" content="#07080B"/>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{min-height:100vh;background:#07080B;color:#F5F7FA;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Inter',sans-serif;display:flex;align-items:center;justify-content:center;padding:24px;overflow-x:hidden;position:relative}
+  .bg-orb{position:fixed;inset:0;background:radial-gradient(circle at 20% 15%,rgba(197,251,6,.18),transparent 45%),radial-gradient(circle at 80% 85%,rgba(123,155,255,.16),transparent 48%);pointer-events:none}
+  .card{position:relative;width:100%;max-width:420px;background:rgba(18,20,27,.86);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);border:1px solid rgba(255,255,255,.12);border-radius:30px;padding:26px;box-shadow:0 28px 80px rgba(0,0,0,.65);text-align:center}
+  .brand{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(197,251,6,.12);border:1px solid rgba(197,251,6,.36);color:#C5FB06;font-size:11px;font-weight:800;letter-spacing:1.6px;text-transform:uppercase;margin-bottom:20px}
+  .art{width:152px;height:152px;margin:0 auto 18px;border-radius:${kindLabel === 'ПРОФИЛЬ KODA' ? '50%' : '22px'};object-fit:cover;display:block;border:2px solid rgba(255,255,255,.16);box-shadow:0 16px 40px rgba(0,0,0,.55);background:#151822}
+  .art-ph{width:152px;height:152px;margin:0 auto 18px;border-radius:${kindLabel === 'ПРОФИЛЬ KODA' ? '50%' : '22px'};display:flex;align-items:center;justify-content:center;font-size:52px;font-weight:800;color:#C5FB06;background:linear-gradient(135deg,#1A1E2A,#0E1016);border:1px solid rgba(255,255,255,.14)}
+  h1{font-size:24px;font-weight:800;line-height:1.18;letter-spacing:-.5px;margin-bottom:6px;word-break:break-word}
+  .sub{font-size:14.5px;color:rgba(255,255,255,.68);margin-bottom:6px}
+  .meta{font-size:12px;color:#C5FB06;font-weight:600;margin-bottom:20px}
+  .tracks{text-align:left;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:12px 14px;margin-bottom:20px}
+  .tr{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+  .tr:last-child{border-bottom:none}
+  .tr-num{font-size:11px;font-weight:700;color:rgba(255,255,255,.4);width:18px}
+  .tr-info{min-width:0;flex:1}
+  .tr-t{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tr-a{font-size:11.5px;color:rgba(255,255,255,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .btn{display:flex;align-items:center;justify-content:center;width:100%;height:52px;border-radius:16px;background:#C5FB06;color:#08090C;font-size:15.5px;font-weight:800;text-decoration:none;box-shadow:0 10px 28px rgba(197,251,6,.28);margin-bottom:10px}
+  .hint{font-size:12px;color:rgba(255,255,255,.42);line-height:1.45}
+</style>
+</head>
+<body>
+<div class="bg-orb"></div>
+<div class="card">
+  <div class="brand">KODA · ${safeKind}</div>
+  ${safeImg ? `<img class="art" src="${escapeHtml(safeImg)}" alt=""/>` : `<div class="art-ph">K</div>`}
+  <h1>${safeTitle}</h1>
+  ${safeSub ? `<div class="sub">${safeSub}</div>` : ''}
+  ${safeMeta ? `<div class="meta">${safeMeta}</div>` : ''}
+  ${tracksHtml}
+  <a class="btn" id="openBtn" href="${safeDeep}">Открыть в KODA Music</a>
+  <div class="hint">Если приложение KODA установлено на устройстве, оно откроется автоматически.</div>
+</div>
+<script>
+  setTimeout(function(){ window.location.href = ${JSON.stringify(deepLink).replace(/</g, '\\u003c')}; }, 120);
+</script>
+</body>
+</html>`;
+}
+
 function dmThreadKey(a, b) {
   const n1 = Math.min(Number(a), Number(b));
   const n2 = Math.max(Number(a), Number(b));
@@ -920,6 +991,118 @@ export default async function handler(req, res) {
       const store = (sys.tp && typeof sys.tp.widget_states === 'object' && sys.tp.widget_states) ? sys.tp.widget_states : {};
       const entry = store[devKey] || null;
       return res.status(200).json({ ok: true, state: entry });
+    }
+
+    // 0B. Rich Share Landing HTML Page (`GET /api/library?open=profile|track|playlist|likes`)
+    if (req.method === 'GET' && req.query && req.query.open) {
+      const kind = String(req.query.open || '').trim().toLowerCase();
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+
+      if (kind === 'profile') {
+        const targetId = Number(req.query.id || 0);
+        if (Number.isFinite(targetId) && targetId > 0) {
+          const [uRes, likesRows] = await Promise.all([
+            supabase.from('koda_users').select('display_name, username, bio, avatar_url, taste_profile').eq('tg_id', targetId).maybeSingle(),
+            fetchAllLikesForUser(supabase, targetId, 300)
+          ]);
+          const u = uRes.data;
+          const name = u?.display_name || 'Слушатель KODA';
+          const handle = u?.username || '';
+          const bio = u?.bio || '';
+          const likesCount = (likesRows || []).length || (Array.isArray(u?.taste_profile?.likes_mirror) ? u.taste_profile.likes_mirror.length : 0);
+          const avatar = (u?.avatar_url && String(u.avatar_url).startsWith('http')) ? u.avatar_url : '';
+          const favs = Array.isArray(u?.taste_profile?.favorite_artists)
+            ? u.taste_profile.favorite_artists.map(a => (typeof a === 'string' ? a : a?.name || '')).filter(Boolean).slice(0, 4)
+            : [];
+          return res.status(200).send(renderKodaShareHtml({
+            kindLabel: 'ПРОФИЛЬ KODA',
+            title: name,
+            subtitle: [handle, bio].filter(Boolean).join(' · ') || 'Профиль в KODA Music',
+            meta: `${likesCount} любимых${favs.length ? ' · ' + favs.join(', ') : ''}`,
+            imageUrl: avatar,
+            deepLink: `koda://profile?id=${targetId}`
+          }));
+        }
+      }
+
+      if (kind === 'track') {
+        const title = String(req.query.title || 'Трек').trim().slice(0, 140);
+        const artist = String(req.query.artist || 'KODA Music').trim().slice(0, 140);
+        const cover = sanitizeSafeUrl(req.query.cover || '', 500);
+        const sec = Math.max(0, Math.min(86400, Number(req.query.sec || 0)));
+        const secFmt = sec > 0 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : '';
+        const qParts = [
+          `title=${encodeURIComponent(title)}`,
+          `artist=${encodeURIComponent(artist)}`,
+          cover ? `cover=${encodeURIComponent(cover)}` : '',
+          sec > 0 ? `sec=${sec}` : ''
+        ].filter(Boolean).join('&');
+        return res.status(200).send(renderKodaShareHtml({
+          kindLabel: sec > 0 ? 'МОМЕНТ ТРЕКА' : 'ТРЕК',
+          title,
+          subtitle: artist,
+          meta: sec > 0 ? `Старт с момента ${secFmt}` : 'Слушай без ограничений в KODA Music',
+          imageUrl: cover,
+          deepLink: `koda://track?${qParts}`
+        }));
+      }
+
+      if (kind === 'playlist') {
+        const plId = String(req.query.id || '').trim();
+        const { data: plRow } = plId ? await supabase.from('koda_playlists').select('*').eq('id', plId).maybeSingle() : { data: null };
+        const isHidden = Boolean(plRow && plRow.is_public === false);
+        const tracks = (!isHidden && Array.isArray(plRow?.tracks)) ? plRow.tracks : [];
+        const cover = isHidden ? '' : (plRow?.cover_url || (tracks[0]?.cover || ''));
+        const rowsHtml = tracks.length
+          ? `<div class="tracks">${tracks.slice(0, 5).map((t, i) => `<div class="tr"><div class="tr-num">0${i + 1}</div><div class="tr-info"><div class="tr-t">${escapeHtml(t?.title || '')}</div><div class="tr-a">${escapeHtml(t?.artist || '')}</div></div></div>`).join('')}</div>`
+          : '';
+        return res.status(200).send(renderKodaShareHtml({
+          kindLabel: 'ПЛЕЙЛИСТ',
+          title: isHidden ? 'Приватный плейлист' : (plRow?.title || 'Плейлист KODA'),
+          subtitle: isHidden ? 'Этот плейлист скрыт автором' : 'Подборка треков в KODA Music',
+          meta: isHidden ? '' : `${tracks.length} треков`,
+          imageUrl: cover,
+          deepLink: `koda://playlist?id=${encodeURIComponent(plId)}`,
+          tracksHtml: rowsHtml
+        }));
+      }
+
+      if (kind === 'likes') {
+        const targetId = Number(req.query.id || 0);
+        const [uRes, likesRows] = targetId > 0
+          ? await Promise.all([
+              supabase.from('koda_users').select('display_name, username, avatar_url, settings, taste_profile').eq('tg_id', targetId).maybeSingle(),
+              fetchAllLikesForUser(supabase, targetId, 300)
+            ])
+          : [{ data: null }, []];
+        const u = uRes.data;
+        const hidden = Boolean(u?.settings?.hideLikes);
+        const rawTracks = (likesRows || []).map(r => r.track_data).filter(Boolean);
+        const tracks = hidden ? [] : (rawTracks.length ? rawTracks : (Array.isArray(u?.taste_profile?.likes_mirror) ? u.taste_profile.likes_mirror : []));
+        const cover = tracks[0]?.cover || (u?.avatar_url && String(u.avatar_url).startsWith('http') ? u.avatar_url : '');
+        const rowsHtml = tracks.length
+          ? `<div class="tracks">${tracks.slice(0, 5).map((t, i) => `<div class="tr"><div class="tr-num">0${i + 1}</div><div class="tr-info"><div class="tr-t">${escapeHtml(t?.title || '')}</div><div class="tr-a">${escapeHtml(t?.artist || '')}</div></div></div>`).join('')}</div>`
+          : '';
+        return res.status(200).send(renderKodaShareHtml({
+          kindLabel: 'ЛЮБИМЫЕ ТРЕКИ',
+          title: `Любимые · ${u?.display_name || 'KODA'}`,
+          subtitle: hidden ? 'Коллекция скрыта настройками приватности' : 'Коллекция «Мне нравится» в KODA Music',
+          meta: hidden ? '' : `${tracks.length} треков`,
+          imageUrl: cover,
+          deepLink: `koda://likes?id=${targetId}`,
+          tracksHtml: rowsHtml
+        }));
+      }
+
+      return res.status(404).send(renderKodaShareHtml({
+        kindLabel: 'KODA MUSIC',
+        title: 'Ссылка не найдена',
+        subtitle: 'Откройте приложение KODA Music напрямую',
+        meta: '',
+        imageUrl: '',
+        deepLink: 'koda://wave'
+      }));
     }
 
     // 0C. Community Feed: real active PUBLIC Jam rooms + official KODA News + persisted General Chat
@@ -1785,6 +1968,8 @@ export default async function handler(req, res) {
           is_admin: isAdmin,
           text,
           track,
+          reply_to_sender: String(payload?.reply_to_sender || '').trim().slice(0, 48),
+          reply_to_text: String(payload?.reply_to_text || '').trim().slice(0, 120),
           created_at: Date.now()
         };
         const nextChat = [...prevChat, msg].slice(-80);
@@ -1878,6 +2063,8 @@ export default async function handler(req, res) {
           avatar_url: String(uRow?.avatar_url || tgUser.photo_url || '').slice(0, 400),
           text,
           track,
+          reply_to_sender: String(payload?.reply_to_sender || '').trim().slice(0, 48),
+          reply_to_text: String(payload?.reply_to_text || '').trim().slice(0, 120),
           created_at: Date.now()
         };
         allThreads[key] = [...prev, msg].slice(-60);
@@ -1890,6 +2077,21 @@ export default async function handler(req, res) {
           });
           for (const oldK of tKeys.slice(180)) delete allThreads[oldK];
         }
+        await saveSystemRow(supabase, null, { dm_threads: allThreads });
+        return res.status(200).json({ ok: true, messages: allThreads[key] });
+      }
+
+      if (action === 'dm_delete') {
+        const friendId = Number(payload?.friend_tg_id || 0);
+        const delId = String(payload?.id || '').trim();
+        if (!Number.isFinite(friendId) || friendId <= 0 || !delId) {
+          return res.status(400).json({ ok: false, error: 'Некорректные параметры' });
+        }
+        const sys = await getSystemRow(supabase);
+        const allThreads = (sys.tp?.dm_threads && typeof sys.tp.dm_threads === 'object') ? { ...sys.tp.dm_threads } : {};
+        const key = dmThreadKey(tgId, friendId);
+        const prev = Array.isArray(allThreads[key]) ? allThreads[key] : [];
+        allThreads[key] = prev.filter(m => !(m && m.id === delId && (Number(m.sender_tg_id) === tgId || isAdmin)));
         await saveSystemRow(supabase, null, { dm_threads: allThreads });
         return res.status(200).json({ ok: true, messages: allThreads[key] });
       }

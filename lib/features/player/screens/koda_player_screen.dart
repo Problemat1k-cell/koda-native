@@ -14,8 +14,8 @@ import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../widgets/koda_fx_sheet.dart';
 import '../widgets/koda_queue_sheet.dart';
+import '../widgets/koda_moments_sheet.dart';
 import '../widgets/koda_track_sheets.dart';
-import '../../social/screens/koda_dm_chat_screen.dart';
 import '../../social/widgets/koda_jam_sheet.dart';
 import 'koda_ambient_screen.dart';
 import 'koda_lyrics_screen.dart';
@@ -100,81 +100,6 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
       if (v != null) return Color(v);
     }
     return fallback;
-  }
-
-  void _openShareMomentSheet(KodaTrack track, KodaMomentBookmark bm) {
-    final p = KodaPalette.of(context);
-    final friends = widget.store.friends;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-          border: Border(top: BorderSide(color: p.borderHi, width: 0.8)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(child: Container(width: 38, height: 4, decoration: BoxDecoration(color: p.borderHi, borderRadius: BorderRadius.circular(999)))),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Момент @${formatDurationSec(bm.positionSec)}', style: KodaType.title(p.text, size: 16, weight: FontWeight.w700)),
-                ),
-                GestureDetector(
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    widget.store.removeMomentBookmark(track.trackKey, bm.positionSec);
-                    widget.store.showToast('Момент удалён');
-                  },
-                  child: Text('Удалить', style: KodaType.caption(p.danger, size: 13, weight: FontWeight.w700)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (friends.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text('Добавьте друга в Профиле, чтобы отправлять ему моменты в личку.', style: KodaType.caption(p.text2, size: 13)),
-              ),
-            ...friends.take(6).map((f) => ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: ClipOval(
-                    child: SizedBox(
-                      width: 38,
-                      height: 38,
-                      child: f.avatarUrl.isNotEmpty
-                          ? KodaSmartImage(source: f.avatarUrl, memCacheWidth: 96)
-                          : Container(color: p.surface2, child: Center(child: KodaVectorIcon(KodaIcon.profile, size: 18, color: p.text2))),
-                    ),
-                  ),
-                  title: Text(f.displayName, style: KodaType.title(p.text, size: 14.5)),
-                  trailing: KodaVectorIcon(KodaIcon.chevronRight, size: 16, color: p.text3),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => KodaDmChatScreen(
-                          store: widget.store,
-                          friendTgId: f.tgId,
-                          friendName: f.displayName,
-                          friendAvatar: f.avatarUrl,
-                          initialAttachedTrack: track,
-                          initialDraftText: 'Слушай этот момент @${formatDurationSec(bm.positionSec)}',
-                        ),
-                      ),
-                    );
-                  },
-                )),
-          ],
-        ),
-      ),
-    );
   }
 
   void _rebuildPageControllerIfNeeded(String style) {
@@ -429,17 +354,19 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
     if (mode == 'none') return const SizedBox.shrink();
 
     if (mode == 'tint') {
+      final double boost = (0.48 + intensity * 0.42).clamp(0.45, 0.90).toDouble();
+      final Color topCol = Color.lerp(p.bg, tint, p.isLight ? 0.26 * boost : 0.64 * boost)!;
+      final Color midCol = Color.lerp(p.bg, tint, p.isLight ? 0.14 * boost : 0.36 * boost)!;
+      final Color botCol = Color.lerp(p.bg, tint, p.isLight ? 0.05 * boost : 0.16 * boost)!;
       return IgnorePointer(
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 520),
           decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(0, -0.35),
-              radius: 1.15,
-              colors: [
-                tint.withValues(alpha: (p.isLight ? 0.20 : 0.32) * intensity),
-                p.bg,
-              ],
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [topCol, midCol, botCol],
+              stops: const [0.0, 0.52, 1.0],
             ),
           ),
         ),
@@ -1215,7 +1142,7 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
                                                     final bm = widget.store.momentsForTrack(track.trackKey)[mIdx];
                                                     return GestureDetector(
                                                       onTap: () => widget.store.seekTo(Duration(seconds: bm.positionSec)),
-                                                      onLongPress: () => _openShareMomentSheet(track, bm),
+                                                      onLongPress: () => showKodaMomentsSheet(context, widget.store, track),
                                                       child: Container(
                                                         padding: const EdgeInsets.symmetric(horizontal: 9),
                                                         alignment: Alignment.center,
@@ -1399,10 +1326,7 @@ class _KodaPlayerScreenState extends State<KodaPlayerScreen> with TickerProvider
                                                 _dockIconBtn(
                                                   icon: KodaIcon.bookmark,
                                                   color: widget.store.momentsForTrack(track.trackKey).isNotEmpty ? accent : fg2,
-                                                  onTap: () => widget.store.addMomentBookmark(
-                                                    track,
-                                                    widget.store.positionNotifier.value.inSeconds,
-                                                  ),
+                                                  onTap: () => showKodaMomentsSheet(context, widget.store, track),
                                                 ),
                                               ],
                                             ),

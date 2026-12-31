@@ -10,9 +10,10 @@ import '../core/ui/koda_artwork.dart';
 import '../core/ui/koda_icons.dart';
 import '../core/ui/koda_splash.dart';
 import '../features/artist/screens/koda_artist_screen.dart';
+import '../features/library/screens/koda_playlist_screen.dart';
+import '../features/profile/screens/koda_friend_profile_screen.dart';
 import '../features/home/screens/koda_home_screen.dart';
 import '../features/library/screens/koda_library_screen.dart';
-import '../features/library/screens/koda_playlist_screen.dart';
 import '../features/onboarding/screens/koda_onboarding_screen.dart';
 import '../features/player/screens/koda_player_screen.dart';
 import '../features/player/widgets/koda_mini_player.dart';
@@ -105,6 +106,11 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
       }
       return;
     }
+    if (action.startsWith('deep_link:')) {
+      final rawUrl = action.substring('deep_link:'.length).trim();
+      unawaited(_handleKodaDeepLink(rawUrl));
+      return;
+    }
     switch (action) {
       case 'wave':
         _setTab(0);
@@ -127,6 +133,7 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
               cover: store.likes.isNotEmpty ? store.likes.first.cover : '',
               initialTracks: store.likes,
               store: store,
+              isLikesCollection: true,
               onOpenArtist: _openArtist,
             ),
           ),
@@ -294,6 +301,101 @@ class _KodaShellState extends State<KodaShell> with SingleTickerProviderStateMix
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => KodaSettingsScreen(store: widget.store)),
     );
+  }
+
+  Future<void> _handleKodaDeepLink(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !mounted) return;
+    final host = uri.host.toLowerCase();
+    final store = widget.store;
+
+    if (host == 'profile') {
+      final id = int.tryParse(uri.queryParameters['id'] ?? '') ?? 0;
+      if (id <= 0) return;
+      final placeholder = KodaFriend(tgId: id, displayName: 'Профиль KODA');
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => KodaFriendProfileScreen(store: store, friend: placeholder, onOpenArtist: _openArtist),
+        ),
+      );
+      return;
+    }
+
+    if (host == 'track') {
+      final title = (uri.queryParameters['title'] ?? '').trim();
+      final artist = (uri.queryParameters['artist'] ?? '').trim();
+      final cover = (uri.queryParameters['cover'] ?? '').trim();
+      final sec = int.tryParse(uri.queryParameters['sec'] ?? '') ?? 0;
+      if (title.isEmpty) return;
+      store.showToast('Открываем $artist — $title...');
+      final sr = await store.api.search('$artist $title'.trim());
+      if (!mounted) return;
+      final track = sr.tracks.isNotEmpty
+          ? sr.tracks.first
+          : KodaTrack(
+              id: 'dl_${DateTime.now().millisecondsSinceEpoch}',
+              title: title,
+              artist: artist.isNotEmpty ? artist : 'KODA Music',
+              artists: KodaTrack.splitArtists(artist),
+              cover: cover,
+            );
+      await store.playTracks(
+        [track],
+        0,
+        contextLabel: 'Ссылка KODA',
+        startAt: sec > 0 ? Duration(seconds: sec) : null,
+      );
+      return;
+    }
+
+    if (host == 'playlist') {
+      final plId = (uri.queryParameters['id'] ?? '').trim();
+      if (plId.isEmpty) return;
+      store.showToast('Загружаем плейлист...');
+      final pl = await store.fetchSharedPlaylist(plId);
+      if (!mounted) return;
+      if (pl == null) {
+        store.showToast('Плейлист не найден или скрыт автором');
+        return;
+      }
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => KodaPlaylistScreen(
+            title: pl.title,
+            subtitle: pl.authorName.isNotEmpty ? 'От ${pl.authorName}' : 'Общий плейлист KODA',
+            cover: pl.cover,
+            initialTracks: pl.tracks,
+            store: store,
+            saveablePlaylist: pl,
+            onOpenArtist: _openArtist,
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (host == 'likes') {
+      final targetId = int.tryParse(uri.queryParameters['id'] ?? '') ?? 0;
+      if (targetId <= 0) return;
+      store.showToast('Загружаем любимые треки...');
+      final res = await store.fetchSharedLikes(targetId);
+      if (!mounted) return;
+      if (res == null || res.tracks.isEmpty) {
+        store.showToast('Коллекция скрыта или пуста');
+        return;
+      }
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => KodaPlaylistScreen(
+            title: 'Любимые · ${res.authorName}',
+            subtitle: 'Коллекция «Мне нравится»',
+            initialTracks: res.tracks,
+            store: store,
+            onOpenArtist: _openArtist,
+          ),
+        ),
+      );
+    }
   }
 
   void _openArtist(String artistName, String picture) {

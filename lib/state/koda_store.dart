@@ -251,7 +251,19 @@ class KodaStore extends ChangeNotifier {
   List<KodaHistoryEntry> get genuineHistoryEntries => List.unmodifiable(
         _history.where((e) => !e.skipped && (e.listenedSec >= 25 || (e.completed && e.listenedSec >= 10))),
       );
-  List<KodaTrack> get recentTracks => _history.map((e) => e.track).toList();
+  List<KodaTrack> get recentTracks {
+    final out = <KodaTrack>[];
+    final seenKeys = <String>{};
+    final seenTa = <String>{};
+    for (final e in _history) {
+      final t = e.track;
+      final ta = _titleArtistKey(t);
+      if (seenKeys.add(t.trackKey) && (ta.isEmpty || seenTa.add(ta))) {
+        out.add(t);
+      }
+    }
+    return out;
+  }
   List<String> get searchHistory => List.unmodifiable(_searchHistory);
   List<KodaTrack> get dislikedTracks => List.unmodifiable(_dislikedTracks);
   Map<String, KodaTasteWeight> get shadeWeights => Map.unmodifiable(_shadeWeights);
@@ -298,7 +310,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '6.3.0';
+  static const String appVersion = '6.4.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -1426,8 +1438,7 @@ class KodaStore extends ChangeNotifier {
           await playTracks(_waveTracks, 0, contextLabel: 'Моя волна · ${_waveConfig.scenario.label}');
         } else if (_queue.isEmpty) {
           _queue = List.of(_waveTracks);
-          unawaited(_prewarmTrack(_waveTracks.first));
-          if (_waveTracks.length > 1) unawaited(_prewarmTrack(_waveTracks[1]));
+          _prewarmTrackList(_waveTracks.take(5).toList());
         } else if (syncActiveWaveQueue && _playContext.startsWith('Моя волна') && _queueIndex < _queue.length) {
           // Live-update upcoming wave tail without interrupting the currently playing track!
           final playedAndCur = _queue.sublist(0, _queueIndex + 1);
@@ -1436,8 +1447,7 @@ class KodaStore extends ChangeNotifier {
           _queue = [...playedAndCur, ...freshTail];
           unawaited(_prefetchNextTrack());
         } else if (_waveTracks.isNotEmpty) {
-          unawaited(_prewarmTrack(_waveTracks.first));
-          if (_waveTracks.length > 1) unawaited(_prewarmTrack(_waveTracks[1]));
+          _prewarmTrackList(_waveTracks.take(5).toList());
         }
       } else if (harvested.networkError) {
         _isOfflineMode = true;
@@ -1791,6 +1801,7 @@ class KodaStore extends ChangeNotifier {
     durationNotifier.value = Duration(seconds: track.duration);
     unawaited(audio.setLockScreenLiked(isLiked(track)));
     unawaited(_syncNativeWidget());
+    _prewarmUpcomingWindow(count: 4);
     notifyListeners();
 
     String? resolvedStreamUrl;
@@ -2001,6 +2012,26 @@ class KodaStore extends ChangeNotifier {
     }
   }
 
+  void _prewarmTrackList(List<KodaTrack> tracks) {
+    for (final tr in tracks.take(5)) {
+      if (!isOfflineSaved(tr)) {
+        unawaited(_prewarmTrack(tr));
+      }
+    }
+  }
+
+  void _prewarmUpcomingWindow({int count = 4}) {
+    if (_queue.isEmpty) return;
+    final targets = <KodaTrack>[];
+    for (int offset = 1; offset <= count; offset++) {
+      final idx = _queueIndex + offset;
+      if (idx >= _queue.length) break;
+      final tr = _queue[idx];
+      if (!isOfflineSaved(tr)) targets.add(tr);
+    }
+    _prewarmTrackList(targets);
+  }
+
   Future<KodaStreamInfo?> _prewarmTrack(KodaTrack track) async {
     if (isOfflineSaved(track)) return null;
     final mode = _preferredUncensoredByTrack[track.trackKey] ?? _settings.uncensoredMode;
@@ -2019,10 +2050,10 @@ class KodaStore extends ChangeNotifier {
 
   /// Spotify-style Instant Next: resolves next track URL at 1.2s, and silently pre-caches its audio file
   /// to local disk at 3.2s so tapping Next or auto-advancing starts in ~50ms with zero buffering!
-  void _schedulePrefetchNextTrack(int seq, {int delayMs = 1200}) {
+  void _schedulePrefetchNextTrack(int seq, {int delayMs = 350}) {
     _prefetchTimer?.cancel();
     _nextPreCacheTimer?.cancel();
-    _prefetchTimer = Timer(Duration(milliseconds: delayMs.clamp(1200, 15000)), () async {
+    _prefetchTimer = Timer(Duration(milliseconds: delayMs.clamp(300, 15000).toInt()), () async {
       if (seq != _playSeq) return;
       if (_queueIndex + 1 >= _queue.length) return;
       final nextTr = _queue[_queueIndex + 1];
@@ -2171,7 +2202,12 @@ class KodaStore extends ChangeNotifier {
 
     if (!isGenuineListen) return;
 
-    _history.removeWhere((e) => e.track.trackKey == cur.trackKey && (DateTime.now().millisecondsSinceEpoch - e.playedAtMs) < 45000);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final curTa = _titleArtistKey(cur);
+    _history.removeWhere((e) {
+      final sameTrack = e.track.trackKey == cur.trackKey || (curTa.isNotEmpty && _titleArtistKey(e.track) == curTa);
+      return sameTrack && (nowMs - e.playedAtMs).abs() < 90000;
+    });
     _history.insert(
       0,
       KodaHistoryEntry(
@@ -2228,6 +2264,7 @@ class KodaStore extends ChangeNotifier {
     if (userInitiated) {
       hapticLight();
       _recordCurrentOutcome(skipped: true);
+      if (_isPlaying) unawaited(audio.pause());
     }
     if (_shuffle && _queue.length > 2 && !_isWaveContext) {
       int nextIdx = Random().nextInt(_queue.length);
@@ -3681,14 +3718,44 @@ class KodaStore extends ChangeNotifier {
   Future<List<KodaNewsPost>?> adminPostNews({required String title, required String text, String tag = 'KODA', KodaTrack? track}) =>
       api.adminPostNews(_sessionToken, title: title, text: text, tag: tag, track: track);
   Future<List<KodaNewsPost>?> adminDeleteNews(String id) => api.adminDeleteNews(_sessionToken, id);
-  Future<List<KodaChatMessage>?> sendCommunityChat({required String text, KodaTrack? track}) =>
-      api.sendCommunityChat(_sessionToken, text: text, track: track);
+  Future<List<KodaChatMessage>?> sendCommunityChat({
+    required String text,
+    KodaTrack? track,
+    String replyToSender = '',
+    String replyToText = '',
+  }) =>
+      api.sendCommunityChat(
+        _sessionToken,
+        text: text,
+        track: track,
+        replyToSender: replyToSender,
+        replyToText: replyToText,
+      );
   Future<List<KodaChatMessage>?> deleteCommunityChat(String id) => api.deleteCommunityChat(_sessionToken, id);
   Future<List<KodaDmThread>> fetchDmThreads() => _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmThreads(_sessionToken);
   Future<List<KodaChatMessage>> fetchDmMessages(int friendTgId) =>
       _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmMessages(_sessionToken, friendTgId);
-  Future<List<KodaChatMessage>?> sendDmMessage(int friendTgId, {required String text, KodaTrack? track}) =>
-      api.sendDmMessage(_sessionToken, friendTgId, text: text, track: track);
+  Future<List<KodaChatMessage>?> sendDmMessage(
+    int friendTgId, {
+    required String text,
+    KodaTrack? track,
+    String replyToSender = '',
+    String replyToText = '',
+  }) =>
+      api.sendDmMessage(
+        _sessionToken,
+        friendTgId,
+        text: text,
+        track: track,
+        replyToSender: replyToSender,
+        replyToText: replyToText,
+      );
+  Future<List<KodaChatMessage>?> deleteDmMessage(int friendTgId, String msgId) =>
+      api.deleteDmMessage(_sessionToken, friendTgId, msgId);
+  Future<KodaPlaylist?> fetchSharedPlaylist(String id) =>
+      api.fetchSharedPlaylist(id, sessionToken: _sessionToken.isEmpty ? null : _sessionToken);
+  Future<({String authorName, List<KodaTrack> tracks})?> fetchSharedLikes(int targetId) =>
+      api.fetchSharedLikes(targetId, sessionToken: _sessionToken.isEmpty ? null : _sessionToken);
 
   Future<Map<String, dynamic>?> fetchAdminDashboard() => api.fetchAdminDashboard(_sessionToken);
   Future<void> adminSetMaintenance({required bool maintenance, required String title, required String message, required String eta, required bool autoApproveTracks}) async {
@@ -3700,7 +3767,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '6.3.0',
+        'version': '6.4.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),

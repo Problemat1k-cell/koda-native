@@ -231,15 +231,23 @@ void main() {
   });
 
   test('KodaGateway v5.9 Zero-VPN routing, cover rewriting & legacy proxy migration', () {
-    // Legacy v5.8 settings auto-migrate once to builtin Zero-VPN gateway
-    final migrated = KodaSettings.fromJson(const {'proxyMode': 'off', 'proxyCovers': false});
-    expect(migrated.proxyMode, 'builtin');
-    expect(migrated.proxyCovers, isTrue);
+    // v6.4 flagship defaults: proxy off, tinted player backdrop, line scrubber
+    const defV64 = KodaSettings();
+    expect(defV64.proxyMode, 'off');
+    expect(defV64.playerBackdrop, 'tint');
+    expect(defV64.playerScrubberStyle, 'line');
 
-    // Explicit user opt-out after v5.9 sticks permanently
-    final optedOut = KodaSettings.fromJson(const {'proxyMigratedV59': true, 'proxyMode': 'off', 'proxyCovers': false});
-    expect(optedOut.proxyMode, 'off');
-    expect(optedOut.proxyCovers, isFalse);
+    // Legacy v6.3 builtin proxy / ambient / needle migrate once to v6.4 defaults
+    final migrated = KodaSettings.fromJson(const {'proxyMode': 'builtin', 'playerBackdrop': 'ambient', 'playerScrubberStyle': 'needle'});
+    expect(migrated.proxyMode, 'off');
+    expect(migrated.playerBackdrop, 'tint');
+    expect(migrated.playerScrubberStyle, 'line');
+
+    // Explicit user choice after v6.4 sticks permanently
+    final optedIn = KodaSettings.fromJson(const {'defaultsMigratedV64': true, 'proxyMode': 'builtin', 'playerBackdrop': 'none', 'playerScrubberStyle': 'wave'});
+    expect(optedIn.proxyMode, 'builtin');
+    expect(optedIn.playerBackdrop, 'none');
+    expect(optedIn.playerScrubberStyle, 'wave');
 
     KodaGateway.configure(mode: 'builtin', customUrl: '', proxyCovers: true);
     expect(KodaGateway.useGateway, isTrue);

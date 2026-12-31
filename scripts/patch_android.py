@@ -151,6 +151,25 @@ class MainActivity : AudioServiceActivity() {
                     }
                     result.success(onWifi)
                 }
+                "shareText" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    val subject = call.argument<String>("subject") ?: "KODA Music"
+                    if (text.isNotEmpty()) {
+                        try {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, subject)
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            startActivity(Intent.createChooser(sendIntent, "Поделиться через"))
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    } else {
+                        result.success(false)
+                    }
+                }
                 "shareImage" -> {
                     val path = call.argument<String>("path") ?: ""
                     val text = call.argument<String>("text") ?: ""
@@ -217,6 +236,10 @@ class MainActivity : AudioServiceActivity() {
                     return
                 }
             }
+            if (host == "profile" || host == "track" || host == "playlist" || host == "likes") {
+                dispatchWidgetOrShortcutAction("deep_link:${data.toString()}")
+                return
+            }
             if (host.isNotEmpty()) {
                 dispatchWidgetOrShortcutAction(host)
                 return
@@ -270,9 +293,9 @@ class MainActivity : AudioServiceActivity() {
                 env.enabled = enableRev
                 if (enableRev) {
                     val norm = (mix / 100.0)
-                    val roomMb = (-2400 + (norm * 2300)).toInt().coerceIn(-3000, 0).toShort()
-                    val reverbMb = (-1600 + (norm * 2800)).toInt().coerceIn(-2000, 1400).toShort()
-                    val decayMs = (700 + (norm * 4200)).toInt().coerceIn(500, 6000)
+                    val roomMb = (-2200 + (norm * 1900)).toInt().coerceIn(-2800, -200).toShort()
+                    val reverbMb = (-1500 + (norm * 2100)).toInt().coerceIn(-1800, 800).toShort()
+                    val decayMs = (800 + (norm * 3200)).toInt().coerceIn(600, 4400)
                     env.roomLevel = roomMb
                     env.reverbLevel = reverbMb
                     env.decayTime = decayMs

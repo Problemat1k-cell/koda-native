@@ -8,6 +8,7 @@ import '../../../core/ui/koda_surface.dart';
 import '../../../data/models/koda_models.dart';
 import '../../../state/koda_store.dart';
 import '../../player/widgets/koda_track_sheets.dart';
+import '../../social/widgets/koda_share_sheet.dart';
 import 'koda_import_screen.dart';
 import 'koda_playlist_screen.dart';
 
@@ -209,6 +210,7 @@ class _KodaLibraryScreenState extends State<KodaLibraryScreen> {
                             subtitle: 'Ваша коллекция',
                             initialTracks: store.likes,
                             store: store,
+                            isLikesCollection: true,
                             onOpenArtist: widget.onOpenArtist,
                           ),
                         ),
@@ -265,6 +267,30 @@ class _KodaLibraryScreenState extends State<KodaLibraryScreen> {
                       active: store.bulkDownloading,
                       limeActive: true,
                       onTap: store.likes.isEmpty ? null : () => store.downloadAllTracks(store.likes, 'Любимые'),
+                    ),
+                    const SizedBox(width: 8),
+                    KodaPill(
+                      label: 'Поделиться любимыми',
+                      icon: KodaIcon.share,
+                      onTap: store.likes.isEmpty
+                          ? null
+                          : () {
+                              final profId = store.profile?.id ?? 0;
+                              if (profId <= 0) {
+                                store.showToast('Войдите в KODA ID, чтобы делиться любимыми треками');
+                                return;
+                              }
+                              final cov = store.likes.firstWhere((t) => t.cover.startsWith('http'), orElse: () => store.likes.first).cover;
+                              showKodaShareSheet(
+                                context,
+                                store,
+                                title: 'Любимые · ${store.profile?.displayName ?? 'KODA'}',
+                                subtitle: pluralTracksRu(store.likes.length),
+                                coverUrl: cov,
+                                shareUrl: KodaShareLinks.likesUrl(profId),
+                                shareText: 'Мои любимые треки в KODA Music (${store.likes.length})',
+                              );
+                            },
                     ),
                     const SizedBox(width: 8),
                     KodaPill(
