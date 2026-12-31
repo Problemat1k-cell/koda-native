@@ -70,6 +70,46 @@ class KodaSecureStorage {
     }
   }
 
+  /// Starts recording a voice message (AAC 44.1kHz 64kbps). Call `stopVoiceRecord` to finish.
+  static Future<({bool ok, String? error})> startVoiceRecord() async {
+    if (!isSupported) {
+      return (ok: false, error: 'Голосовые сообщения поддерживаются на iOS и Android');
+    }
+    try {
+      final res = await _ch.invokeMethod<dynamic>('startVoiceRecord');
+      if (res is Map) {
+        return (ok: res['ok'] == true, error: res['error']?.toString());
+      }
+      return (ok: res == true, error: null);
+    } catch (_) {
+      return (ok: false, error: 'Проверьте разрешение на микрофон');
+    }
+  }
+
+  /// Stops an active voice recording and returns `{base64, durationSec}` or cancels when `discard: true`.
+  static Future<({String? audioBase64, int durationSec, String? error, bool cancelled})> stopVoiceRecord({bool discard = false}) async {
+    if (!isSupported) {
+      return (audioBase64: null, durationSec: 0, error: 'Не поддерживается', cancelled: discard);
+    }
+    try {
+      final res = await _ch.invokeMethod<dynamic>('stopVoiceRecord', {'discard': discard});
+      if (res is Map) {
+        if (res['cancelled'] == true) {
+          return (audioBase64: null, durationSec: 0, error: null, cancelled: true);
+        }
+        final b64 = res['base64']?.toString();
+        final dur = (res['durationSec'] is num) ? (res['durationSec'] as num).toInt() : 1;
+        if (b64 != null && b64.isNotEmpty) {
+          return (audioBase64: b64, durationSec: dur, error: null, cancelled: false);
+        }
+        return (audioBase64: null, durationSec: 0, error: res['error']?.toString() ?? 'Ошибка записи', cancelled: false);
+      }
+      return (audioBase64: null, durationSec: 0, error: 'Ошибка записи', cancelled: false);
+    } catch (_) {
+      return (audioBase64: null, durationSec: 0, error: 'Не удалось сохранить голосовое', cancelled: false);
+    }
+  }
+
   /// Cancels an active native microphone recording immediately and restores playback session.
   static Future<void> cancelAudioRecording() async {
     if (!isSupported) return;

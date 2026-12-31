@@ -45,6 +45,7 @@ typedef KodaCloudLibraryData = ({
 class KodaApiClient {
   String get baseUrl => KodaGateway.kodaApiBase;
   final http.Client _http = http.Client();
+  final Map<String, ({int ts, KodaSearchResult res})> _searchCache = {};
   late final KodaSoundCloudClient soundcloud = KodaSoundCloudClient(_http);
   late final KodaYouTubeClient youtube = KodaYouTubeClient(_http);
 
@@ -652,6 +653,12 @@ class KodaApiClient {
   Future<KodaSearchResult> search(String query, {KodaSearchProvider provider = KodaSearchProvider.auto}) async {
     final q = query.trim();
     if (q.isEmpty) return const KodaSearchResult();
+    final cacheKey = '${provider.name}::${q.toLowerCase()}';
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final cached = _searchCache[cacheKey];
+    if (cached != null && (nowMs - cached.ts) < 5 * 60 * 1000) {
+      return cached.res;
+    }
 
     if (provider == KodaSearchProvider.vk) {
       final list = await searchVkTracks(q, limit: 25);
@@ -698,24 +705,24 @@ class KodaApiClient {
     final seenAlb = <String>{};
     String altQ = '';
 
-    // Run Yandex Smart Search + SoundCloud search in parallel for Auto mode!
+    // Turbo Parallel Search: strict per-provider timeouts so no slow provider stalls results!
     final ymFut = _http
         .post(Uri.parse('$baseUrl/api/import'), headers: _headers(), body: jsonEncode({'action': 'smart_search', 'query': q}))
-        .timeout(const Duration(seconds: 7))
+        .timeout(const Duration(milliseconds: 3800))
         .then((r) => r.statusCode == 200 ? jsonDecode(utf8.decode(r.bodyBytes)) : null)
         .catchError((_) => null);
 
     final scFut = provider == KodaSearchProvider.auto
-        ? soundcloud.searchTracks(q, limit: 8).catchError((_) => const <KodaTrack>[])
+        ? soundcloud.searchTracks(q, limit: 8).timeout(const Duration(milliseconds: 2600), onTimeout: () => const <KodaTrack>[]).catchError((_) => const <KodaTrack>[])
         : Future.value(const <KodaTrack>[]);
     final ytFut = provider == KodaSearchProvider.auto
-        ? youtube.searchTracks(q, limit: 8).catchError((_) => const <KodaTrack>[])
+        ? youtube.searchTracks(q, limit: 8).timeout(const Duration(milliseconds: 2600), onTimeout: () => const <KodaTrack>[]).catchError((_) => const <KodaTrack>[])
         : Future.value(const <KodaTrack>[]);
     final vkFut = provider == KodaSearchProvider.auto
-        ? searchVkTracks(q, limit: 8, allowFallback: false).catchError((_) => const <KodaTrack>[])
+        ? searchVkTracks(q, limit: 8, allowFallback: false).timeout(const Duration(milliseconds: 2800), onTimeout: () => const <KodaTrack>[]).catchError((_) => const <KodaTrack>[])
         : Future.value(const <KodaTrack>[]);
-    final scPlFut = soundcloud.searchPlaylists(q, limit: 8).catchError((_) => const <KodaSearchPlaylist>[]);
-    final dzPlFut = searchDeezerPlaylists(q, limit: 6).catchError((_) => const <KodaSearchPlaylist>[]);
+    final scPlFut = soundcloud.searchPlaylists(q, limit: 8).timeout(const Duration(milliseconds: 2400), onTimeout: () => const <KodaSearchPlaylist>[]).catchError((_) => const <KodaSearchPlaylist>[]);
+    final dzPlFut = searchDeezerPlaylists(q, limit: 6).timeout(const Duration(milliseconds: 2400), onTimeout: () => const <KodaSearchPlaylist>[]).catchError((_) => const <KodaSearchPlaylist>[]);
 
     final results = await Future.wait([ymFut, scFut, ytFut, vkFut, scPlFut, dzPlFut]);
     final ymData = results[0];
@@ -774,13 +781,18 @@ class KodaApiClient {
       final k = '${pl.provider}:${pl.id}';
       if (seenPl.add(k)) mergedPlaylists.add(pl);
     }
-    return KodaSearchResult(
+    final finalRes = KodaSearchResult(
       tracks: tracks,
       artists: artists,
       albums: albums,
       playlists: mergedPlaylists,
       altQuery: altQ,
     );
+    if (tracks.isNotEmpty || artists.isNotEmpty) {
+      if (_searchCache.length > 48) _searchCache.remove(_searchCache.keys.first);
+      _searchCache[cacheKey] = (ts: DateTime.now().millisecondsSinceEpoch, res: finalRes);
+    }
+    return finalRes;
   }
 
 
@@ -2185,8 +2197,11 @@ class KodaApiClient {
       if (d is! Map || d['profile'] is! Map) return null;
       final pm = Map<String, dynamic>.from(d['profile'] as Map);
       final priv = d['privacy'] is Map ? Map<String, dynamic>.from(d['privacy'] as Map) : <String, dynamic>{};
+      final rawPq = pm['pinned_quote'];
+      final parsedPq = rawPq is Map ? KodaPinnedQuote.fromJson(Map<String, dynamic>.from(rawPq)) : null;
       return KodaFriendProfile(
         friend: KodaFriend.fromJson(pm),
+        pinnedQuote: (parsedPq != null && !parsedPq.isEmpty) ? parsedPq : null,
         bannerUrl: (pm['banner_url'] ?? '').toString(),
         likesCount: (d['likes_count'] is num) ? (d['likes_count'] as num).toInt() : 0,
         recentLikes: (d['recent_likes'] is List)
@@ -2569,10 +2584,40 @@ class KodaApiClient {
     return null;
   }
 
+  Future<({String? url, String? error})> uploadChatMedia(
+    String token, {
+    required String kind,
+    required String base64Data,
+  }) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'chat_upload_media',
+              'payload': {'kind': kind, 'base64': base64Data},
+            }),
+          )
+          .timeout(const Duration(seconds: 18));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['url'] != null) {
+        return (url: d['url'].toString(), error: null);
+      }
+      return (url: null, error: (d is Map ? d['error']?.toString() : null) ?? 'Ошибка загрузки файла');
+    } catch (_) {
+      return (url: null, error: 'Не удалось загрузить файл');
+    }
+  }
+
   Future<List<KodaChatMessage>?> sendCommunityChat(
     String token, {
     required String text,
     KodaTrack? track,
+    String stickerId = '',
+    String imageUrl = '',
+    String voiceUrl = '',
+    int voiceDuration = 0,
     String replyToSender = '',
     String replyToText = '',
   }) async {
@@ -2586,6 +2631,10 @@ class KodaApiClient {
               'payload': {
                 'text': text,
                 if (track != null) 'track': track.toJson(),
+                if (stickerId.isNotEmpty) 'sticker_id': stickerId,
+                if (imageUrl.isNotEmpty) 'image_url': imageUrl,
+                if (voiceUrl.isNotEmpty) 'voice_url': voiceUrl,
+                if (voiceDuration > 0) 'voice_duration': voiceDuration,
                 if (replyToSender.isNotEmpty) 'reply_to_sender': replyToSender,
                 if (replyToText.isNotEmpty) 'reply_to_text': replyToText,
               },
@@ -2640,7 +2689,7 @@ class KodaApiClient {
     return const [];
   }
 
-  Future<List<KodaChatMessage>> fetchDmMessages(String token, int friendTgId) async {
+  Future<({List<KodaChatMessage> messages, KodaChatTheme? sharedTheme})> fetchDmBundle(String token, int friendTgId) async {
     try {
       final resp = await _http
           .post(
@@ -2648,15 +2697,61 @@ class KodaApiClient {
             headers: _headers(sessionToken: token),
             body: jsonEncode({'action': 'dm_messages', 'payload': {'friend_tg_id': friendTgId}}),
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 9));
       if (resp.statusCode == 200) {
         final d = jsonDecode(utf8.decode(resp.bodyBytes));
-        if (d is Map && d['ok'] == true && d['messages'] is List) {
-          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        if (d is Map && d['ok'] == true) {
+          final msgs = d['messages'] is List
+              ? (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList()
+              : const <KodaChatMessage>[];
+          final st = d['shared_theme'] is Map
+              ? KodaChatTheme.fromJson(Map<String, dynamic>.from(d['shared_theme'] as Map), shared: true)
+              : null;
+          return (messages: msgs, sharedTheme: st);
         }
       }
     } catch (_) {}
-    return const [];
+    return (messages: const <KodaChatMessage>[], sharedTheme: null);
+  }
+
+  Future<List<KodaChatMessage>> fetchDmMessages(String token, int friendTgId) async {
+    final b = await fetchDmBundle(token, friendTgId);
+    return b.messages;
+  }
+
+  Future<KodaChatTheme?> setSharedDmTheme(
+    String token,
+    int friendTgId, {
+    String accentHex = '#C5FB06',
+    String wallpaper = 'dots',
+    String bgImageUrl = '',
+    bool reset = false,
+  }) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({
+              'action': 'dm_set_theme',
+              'payload': {
+                'friend_tg_id': friendTgId,
+                'accent_hex': accentHex,
+                'wallpaper': wallpaper,
+                'bg_image_url': bgImageUrl,
+                'reset': reset,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['shared_theme'] is Map) {
+          return KodaChatTheme.fromJson(Map<String, dynamic>.from(d['shared_theme'] as Map), shared: true);
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<List<KodaChatMessage>?> sendDmMessage(
@@ -2664,6 +2759,10 @@ class KodaApiClient {
     int friendTgId, {
     required String text,
     KodaTrack? track,
+    String stickerId = '',
+    String imageUrl = '',
+    String voiceUrl = '',
+    int voiceDuration = 0,
     String replyToSender = '',
     String replyToText = '',
   }) async {
@@ -2678,6 +2777,10 @@ class KodaApiClient {
                 'friend_tg_id': friendTgId,
                 'text': text,
                 if (track != null) 'track': track.toJson(),
+                if (stickerId.isNotEmpty) 'sticker_id': stickerId,
+                if (imageUrl.isNotEmpty) 'image_url': imageUrl,
+                if (voiceUrl.isNotEmpty) 'voice_url': voiceUrl,
+                if (voiceDuration > 0) 'voice_duration': voiceDuration,
                 if (replyToSender.isNotEmpty) 'reply_to_sender': replyToSender,
                 if (replyToText.isNotEmpty) 'reply_to_text': replyToText,
               },

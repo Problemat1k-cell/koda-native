@@ -136,6 +136,19 @@ function sanitizeProfileCustom(payload) {
   if (showcaseItems !== undefined) {
     out.showcase_items = showcaseItems;
   }
+  const rawQuote = payload.pinned_quote !== undefined ? payload.pinned_quote : payload.pinnedQuote;
+  if (rawQuote !== undefined) {
+    if (rawQuote && typeof rawQuote === 'object' && Array.isArray(rawQuote.lines) && rawQuote.lines.length) {
+      out.pinned_quote = {
+        lines: rawQuote.lines.map(l => String(l || '').trim().slice(0, 140)).filter(Boolean).slice(0, 4),
+        track_title: String(rawQuote.track_title || rawQuote.trackTitle || '').trim().slice(0, 120),
+        track_artist: String(rawQuote.track_artist || rawQuote.trackArtist || '').trim().slice(0, 120),
+        track_cover: sanitizeSafeUrl(rawQuote.track_cover || rawQuote.trackCover || '', 500)
+      };
+    } else {
+      out.pinned_quote = null;
+    }
+  }
   return out;
 }
 
@@ -1360,6 +1373,7 @@ export default async function handler(req, res) {
           now_playing: normalizeNowPlaying(tp, st),
           is_verified_artist: Boolean(av && av.status === 'approved'),
           artist_stage_name: (av && av.status === 'approved') ? (av.stage_name || '') : '',
+          pinned_quote: (tp.profile_custom && tp.profile_custom.pinned_quote) ? tp.profile_custom.pinned_quote : null,
           friends_count: Array.isArray(tp.friend_ids) ? tp.friend_ids.length : 0
         },
         privacy: {
@@ -1952,10 +1966,46 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, news: nextNews });
       }
 
+      if (action === 'chat_upload_media') {
+        const kind = payload?.kind === 'voice' ? 'voice' : 'photo';
+        const b64 = String(payload?.base64 || '').trim().replace(/^data:[^;]+;base64,/i, '');
+        if (b64.length < 200 || b64.length > 2400000) {
+          return res.status(400).json({ ok: false, error: 'Файл слишком большой или повреждён (макс. ~1.6 МБ)' });
+        }
+        const buf = Buffer.from(b64, 'base64');
+        const ext = kind === 'voice' ? 'm4a' : 'jpg';
+        const contentType = kind === 'voice' ? 'audio/mp4' : 'image/jpeg';
+        try {
+          const bucket = await ensureAudioBucket(supabase);
+          const rand = crypto.randomBytes(4).toString('hex');
+          const storagePath = `chat_media/${kind}/${tgId}_${Date.now()}_${rand}.${ext}`;
+          const { error: upErr } = await supabase.storage
+            .from(bucket)
+            .upload(storagePath, buf, { contentType, upsert: false });
+          if (!upErr) {
+            const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+            const publicUrl = `${supabaseUrl}/storage/v1/object/public/${bucket}/${storagePath}`;
+            return res.status(200).json({ ok: true, url: publicUrl });
+          }
+        } catch (e) {
+          console.error('[koda_library] chat_upload_media warning:', e?.message || e);
+        }
+        if (kind === 'photo' && b64.length <= 320000) {
+          return res.status(200).json({ ok: true, url: `data:image/jpeg;base64,${b64}` });
+        }
+        return res.status(500).json({ ok: false, error: 'Не удалось загрузить медиафайл' });
+      }
+
       if (action === 'community_chat_send') {
         const text = String(payload?.text || '').trim().slice(0, 500);
         const track = payload?.track ? compactTrackForMirror(payload.track) : null;
-        if (!text && !track) return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
+        const stickerId = String(payload?.sticker_id || '').trim().replace(/[^a-z0-9_]/gi, '').slice(0, 32);
+        const imageUrl = sanitizeMediaOrImageUrl(payload?.image_url || '', 340000);
+        const voiceUrl = sanitizeSafeUrl(payload?.voice_url || '', 600);
+        const voiceDuration = Math.max(0, Math.min(180, Math.round(Number(payload?.voice_duration || 0))));
+        if (!text && !track && !stickerId && !imageUrl && !voiceUrl) {
+          return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
+        }
         const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
         const senderName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель';
         const sys = await getSystemRow(supabase);
@@ -1968,6 +2018,10 @@ export default async function handler(req, res) {
           is_admin: isAdmin,
           text,
           track,
+          sticker_id: stickerId,
+          image_url: imageUrl,
+          voice_url: voiceUrl,
+          voice_duration: voiceDuration,
           reply_to_sender: String(payload?.reply_to_sender || '').trim().slice(0, 48),
           reply_to_text: String(payload?.reply_to_text || '').trim().slice(0, 120),
           created_at: Date.now()
@@ -2020,7 +2074,13 @@ export default async function handler(req, res) {
               peer_name: u.display_name || u.username || `User ${peerId}`,
               peer_username: u.username || '',
               peer_avatar: u.avatar_url || '',
-              last_text: String(last?.text || (last?.track ? `Трек: ${last.track.artist} — ${last.track.title}` : '')).slice(0, 120),
+              last_text: String(
+                last?.text ||
+                (last?.sticker_id ? 'Стикер KODA' :
+                  (last?.voice_url ? `Голосовое (${last?.voice_duration || 0}с)` :
+                    (last?.image_url ? 'Фотография' :
+                      (last?.track ? `Трек: ${last.track.artist} — ${last.track.title}` : ''))))
+              ).slice(0, 120),
               last_sender_tg_id: Number(last?.sender_tg_id || 0),
               updated_at: Number(last?.created_at || 0)
             };
@@ -2037,9 +2097,42 @@ export default async function handler(req, res) {
         }
         const sys = await getSystemRow(supabase);
         const allThreads = (sys.tp?.dm_threads && typeof sys.tp.dm_threads === 'object') ? sys.tp.dm_threads : {};
+        const allThemes = (sys.tp?.dm_themes && typeof sys.tp.dm_themes === 'object') ? sys.tp.dm_themes : {};
         const key = dmThreadKey(tgId, friendId);
         const messages = Array.isArray(allThreads[key]) ? allThreads[key].slice(-60) : [];
-        return res.status(200).json({ ok: true, messages });
+        const sharedTheme = (allThemes[key] && typeof allThemes[key] === 'object') ? allThemes[key] : null;
+        return res.status(200).json({ ok: true, messages, shared_theme: sharedTheme });
+      }
+
+      if (action === 'dm_set_theme') {
+        const friendId = Number(payload?.friend_tg_id || 0);
+        if (!Number.isFinite(friendId) || friendId <= 0 || friendId === tgId) {
+          return res.status(400).json({ ok: false, error: 'Некорректный собеседник' });
+        }
+        const sys = await getSystemRow(supabase);
+        const allThemes = (sys.tp?.dm_themes && typeof sys.tp.dm_themes === 'object') ? { ...sys.tp.dm_themes } : {};
+        const key = dmThreadKey(tgId, friendId);
+        if (payload?.reset === true) {
+          delete allThemes[key];
+          await saveSystemRow(supabase, null, { dm_themes: allThemes });
+          return res.status(200).json({ ok: true, shared_theme: null });
+        }
+        const rawAccent = String(payload?.accent_hex || '#C5FB06').trim();
+        const accentHex = /^#[0-9a-fA-F]{6}$/.test(rawAccent) ? rawAccent : '#C5FB06';
+        const wp = String(payload?.wallpaper || 'dots').trim();
+        const wallpaper = ['dots', 'aura', 'matrix', 'oled', 'photo'].includes(wp) ? wp : 'dots';
+        const bgUrl = sanitizeMediaOrImageUrl(payload?.bg_image_url || '', 340000);
+        const { data: uRow } = await supabase.from('koda_users').select('display_name').eq('tg_id', tgId).maybeSingle();
+        const themeObj = {
+          accent_hex: accentHex,
+          wallpaper,
+          bg_image_url: bgUrl,
+          updated_by_name: String(uRow?.display_name || tgUser.first_name || 'Друг').slice(0, 48),
+          updated_at: Date.now()
+        };
+        allThemes[key] = themeObj;
+        await saveSystemRow(supabase, null, { dm_themes: allThemes });
+        return res.status(200).json({ ok: true, shared_theme: themeObj });
       }
 
       if (action === 'dm_send') {
@@ -2049,7 +2142,13 @@ export default async function handler(req, res) {
         }
         const text = String(payload?.text || '').trim().slice(0, 600);
         const track = payload?.track ? compactTrackForMirror(payload.track) : null;
-        if (!text && !track) return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
+        const stickerId = String(payload?.sticker_id || '').trim().replace(/[^a-z0-9_]/gi, '').slice(0, 32);
+        const imageUrl = sanitizeMediaOrImageUrl(payload?.image_url || '', 340000);
+        const voiceUrl = sanitizeSafeUrl(payload?.voice_url || '', 600);
+        const voiceDuration = Math.max(0, Math.min(180, Math.round(Number(payload?.voice_duration || 0))));
+        if (!text && !track && !stickerId && !imageUrl && !voiceUrl) {
+          return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
+        }
         const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
         const senderName = uRow?.display_name || [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Слушатель';
         const sys = await getSystemRow(supabase);
@@ -2063,6 +2162,10 @@ export default async function handler(req, res) {
           avatar_url: String(uRow?.avatar_url || tgUser.photo_url || '').slice(0, 400),
           text,
           track,
+          sticker_id: stickerId,
+          image_url: imageUrl,
+          voice_url: voiceUrl,
+          voice_duration: voiceDuration,
           reply_to_sender: String(payload?.reply_to_sender || '').trim().slice(0, 48),
           reply_to_text: String(payload?.reply_to_text || '').trim().slice(0, 120),
           created_at: Date.now()

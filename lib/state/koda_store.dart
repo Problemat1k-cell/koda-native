@@ -47,6 +47,7 @@ class KodaStore extends ChangeNotifier {
   static const _kDeviceId = 'koda_v5_device_id';
   static const _kDismissedRecapMonth = 'koda_v6_dismissed_recap_month';
   static const _kMomentBookmarks = 'koda_v6_moment_bookmarks';
+  static const _kLocalChatThemes = 'koda_v65_chat_themes';
 
   final KodaApiClient api;
   final KodaAudioEngine audio;
@@ -188,6 +189,7 @@ class KodaStore extends ChangeNotifier {
   bool _applyingRemoteJam = false;
   final ValueNotifier<KodaJamReaction?> jamReactionNotifier = ValueNotifier<KodaJamReaction?>(null);
   final Map<String, List<KodaMomentBookmark>> _momentBookmarks = {};
+  final Map<int, KodaChatTheme> _localChatThemes = {};
 
   // --- Smart Release Radar & End-of-Month Recap Banner ---
   List<KodaReleaseRadarItem> _releaseRadar = [];
@@ -310,7 +312,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '6.4.0';
+  static const String appVersion = '6.5.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -819,6 +821,21 @@ class KodaStore extends ChangeNotifier {
       _lastUpdateCheckMs = prefs.getInt(_kLastUpdateCheckMs) ?? 0;
       _dismissedUpdateTag = prefs.getString(_kDismissedUpdateTag) ?? '';
       _dismissedRecapMonthKey = prefs.getString(_kDismissedRecapMonth) ?? '';
+      final thRaw = prefs.getString(_kLocalChatThemes);
+      if (thRaw != null && thRaw.isNotEmpty) {
+        try {
+          final dec = jsonDecode(thRaw);
+          if (dec is Map) {
+            _localChatThemes.clear();
+            dec.forEach((k, v) {
+              final fid = int.tryParse(k.toString());
+              if (fid != null && fid > 0 && v is Map) {
+                _localChatThemes[fid] = KodaChatTheme.fromJson(Map<String, dynamic>.from(v));
+              }
+            });
+          }
+        } catch (_) {}
+      }
       final mbRaw = prefs.getString(_kMomentBookmarks);
       if (mbRaw != null && mbRaw.isNotEmpty) {
         try {
@@ -3418,6 +3435,7 @@ class KodaStore extends ChangeNotifier {
           discordHandle: localP.discordHandle,
           customLink: localP.customLink,
           showcaseItems: localP.showcaseItems,
+          pinnedQuote: localP.pinnedQuote,
         );
         unawaited(api.saveProfile(_sessionToken, _profile!).then((ok) {
           if (ok) _profileDirty = false;
@@ -3437,6 +3455,7 @@ class KodaStore extends ChangeNotifier {
           discordHandle: cloudP.discordHandle.isNotEmpty ? cloudP.discordHandle : localP.discordHandle,
           customLink: cloudP.customLink.isNotEmpty ? cloudP.customLink : localP.customLink,
           showcaseItems: cloudP.showcaseItems.isNotEmpty ? cloudP.showcaseItems : localP.showcaseItems,
+          pinnedQuote: cloudP.pinnedQuote ?? localP.pinnedQuote,
         );
       } else {
         _profile = cloudP;
@@ -3718,9 +3737,94 @@ class KodaStore extends ChangeNotifier {
   Future<List<KodaNewsPost>?> adminPostNews({required String title, required String text, String tag = 'KODA', KodaTrack? track}) =>
       api.adminPostNews(_sessionToken, title: title, text: text, tag: tag, track: track);
   Future<List<KodaNewsPost>?> adminDeleteNews(String id) => api.adminDeleteNews(_sessionToken, id);
+  KodaChatTheme? localChatThemeFor(int friendTgId) => _localChatThemes[friendTgId];
+
+  Future<void> saveLocalChatTheme(int friendTgId, KodaChatTheme theme) async {
+    _localChatThemes[friendTgId] = theme;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final map = {for (final e in _localChatThemes.entries) '${e.key}': e.value.toJson()};
+      await prefs.setString(_kLocalChatThemes, jsonEncode(map));
+    } catch (_) {}
+  }
+
+  Future<void> clearLocalChatTheme(int friendTgId) async {
+    _localChatThemes.remove(friendTgId);
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final map = {for (final e in _localChatThemes.entries) '${e.key}': e.value.toJson()};
+      await prefs.setString(_kLocalChatThemes, jsonEncode(map));
+    } catch (_) {}
+  }
+
+  Future<KodaChatTheme?> setSharedDmTheme(
+    int friendTgId, {
+    String accentHex = '#C5FB06',
+    String wallpaper = 'dots',
+    String bgImageUrl = '',
+    bool reset = false,
+  }) async {
+    if (_sessionToken.isEmpty) return null;
+    if (reset) await clearLocalChatTheme(friendTgId);
+    return api.setSharedDmTheme(
+      _sessionToken,
+      friendTgId,
+      accentHex: accentHex,
+      wallpaper: wallpaper,
+      bgImageUrl: bgImageUrl,
+      reset: reset,
+    );
+  }
+
+  Future<void> pinQuoteToProfile(KodaTrack track, List<String> lines) async {
+    final clean = lines.map((e) => e.trim()).where((s) => s.isNotEmpty).take(4).toList();
+    if (clean.isEmpty) return;
+    final quote = KodaPinnedQuote(
+      lines: clean,
+      trackTitle: track.title,
+      trackArtist: track.artistsDisplay,
+      trackCover: track.cover,
+    );
+    final base = _profile ?? const KodaUserProfile(id: 0, displayName: 'Слушатель KODA');
+    _profile = base.copyWith(pinnedQuote: quote);
+    _profileDirty = true;
+    notifyListeners();
+    await _persistLocalState();
+    if (_sessionToken.isNotEmpty) {
+      final savedRemote = await api.saveProfile(_sessionToken, _profile!);
+      if (savedRemote) _profileDirty = false;
+    }
+    showToast('Цитата закреплена в профиле');
+  }
+
+  Future<void> clearPinnedQuote() async {
+    final base = _profile;
+    if (base == null) return;
+    _profile = base.copyWith(clearPinnedQuote: true);
+    _profileDirty = true;
+    notifyListeners();
+    await _persistLocalState();
+    if (_sessionToken.isNotEmpty) {
+      final savedRemote = await api.saveProfile(_sessionToken, _profile!);
+      if (savedRemote) _profileDirty = false;
+    }
+    showToast('Цитата убрана из профиля');
+  }
+
+  Future<({String? url, String? error})> uploadChatMedia({required String kind, required String base64Data}) =>
+      _sessionToken.isEmpty
+          ? Future.value((url: null, error: 'Войдите в KODA ID'))
+          : api.uploadChatMedia(_sessionToken, kind: kind, base64Data: base64Data);
+
   Future<List<KodaChatMessage>?> sendCommunityChat({
     required String text,
     KodaTrack? track,
+    String stickerId = '',
+    String imageUrl = '',
+    String voiceUrl = '',
+    int voiceDuration = 0,
     String replyToSender = '',
     String replyToText = '',
   }) =>
@@ -3728,17 +3832,29 @@ class KodaStore extends ChangeNotifier {
         _sessionToken,
         text: text,
         track: track,
+        stickerId: stickerId,
+        imageUrl: imageUrl,
+        voiceUrl: voiceUrl,
+        voiceDuration: voiceDuration,
         replyToSender: replyToSender,
         replyToText: replyToText,
       );
   Future<List<KodaChatMessage>?> deleteCommunityChat(String id) => api.deleteCommunityChat(_sessionToken, id);
   Future<List<KodaDmThread>> fetchDmThreads() => _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmThreads(_sessionToken);
+  Future<({List<KodaChatMessage> messages, KodaChatTheme? sharedTheme})> fetchDmBundle(int friendTgId) =>
+      _sessionToken.isEmpty
+          ? Future.value((messages: const <KodaChatMessage>[], sharedTheme: null))
+          : api.fetchDmBundle(_sessionToken, friendTgId);
   Future<List<KodaChatMessage>> fetchDmMessages(int friendTgId) =>
       _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmMessages(_sessionToken, friendTgId);
   Future<List<KodaChatMessage>?> sendDmMessage(
     int friendTgId, {
     required String text,
     KodaTrack? track,
+    String stickerId = '',
+    String imageUrl = '',
+    String voiceUrl = '',
+    int voiceDuration = 0,
     String replyToSender = '',
     String replyToText = '',
   }) =>
@@ -3747,6 +3863,10 @@ class KodaStore extends ChangeNotifier {
         friendTgId,
         text: text,
         track: track,
+        stickerId: stickerId,
+        imageUrl: imageUrl,
+        voiceUrl: voiceUrl,
+        voiceDuration: voiceDuration,
         replyToSender: replyToSender,
         replyToText: replyToText,
       );
@@ -3767,7 +3887,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '6.4.0',
+        'version': '6.5.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),
@@ -4150,6 +4270,7 @@ class KodaStore extends ChangeNotifier {
     _servedWaveTaKeys.clear();
     _pendingLikeKeys.clear();
     _pendingUnlikeKeys.clear();
+    _localChatThemes.clear();
     _syncedAccountToken = '';
     _cloudStateDirty = false;
     _waveTracks = [];

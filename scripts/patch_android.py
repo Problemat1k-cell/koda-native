@@ -201,6 +201,13 @@ class MainActivity : AudioServiceActivity() {
                     cancelActiveMediaRecording()
                     result.success(true)
                 }
+                "startVoiceRecord" -> {
+                    startVoiceNoteRecording(result)
+                }
+                "stopVoiceRecord" -> {
+                    val discard = call.argument<Boolean>("discard") ?: false
+                    stopVoiceNoteRecording(discard, result)
+                }
                 "updateWidget" -> {
                     val title = call.argument<String>("title") ?: "Моя волна"
                     val artist = call.argument<String>("artist") ?: "KODA Music"
@@ -339,6 +346,65 @@ class MainActivity : AudioServiceActivity() {
     private var activeRecordHandler: Handler? = null
     private var activeRecordRunnable: Runnable? = null
     private var activeRecordCb: MethodChannel.Result? = null
+    private var voiceRecorder: MediaRecorder? = null
+    private var voiceStartMs: Long = 0L
+    private var pendingVoiceStartResult: MethodChannel.Result? = null
+
+    @Suppress("DEPRECATION")
+    private fun startVoiceNoteRecording(result: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVoiceStartResult = result
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 4402)
+            return
+        }
+        try {
+            cancelActiveMediaRecording()
+            try { voiceRecorder?.stop() } catch (_: Throwable) {}
+            try { voiceRecorder?.release() } catch (_: Throwable) {}
+            voiceRecorder = null
+            val outFile = File(cacheDir, "koda_voice.m4a")
+            if (outFile.exists()) outFile.delete()
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(applicationContext) else MediaRecorder()
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioSamplingRate(44100)
+            rec.setAudioEncodingBitRate(64000)
+            rec.setOutputFile(outFile.absolutePath)
+            rec.prepare()
+            rec.start()
+            voiceRecorder = rec
+            voiceStartMs = System.currentTimeMillis()
+            result.success(mapOf("ok" to true))
+        } catch (_: Throwable) {
+            result.success(mapOf("ok" to false, "error" to "Не удалось запустить запись голоса"))
+        }
+    }
+
+    private fun stopVoiceNoteRecording(discard: Boolean, result: MethodChannel.Result) {
+        val elapsedSec = if (voiceStartMs > 0L) ((System.currentTimeMillis() - voiceStartMs) / 1000L).toInt().coerceAtLeast(1) else 1
+        voiceStartMs = 0L
+        try { voiceRecorder?.stop() } catch (_: Throwable) {}
+        try { voiceRecorder?.release() } catch (_: Throwable) {}
+        voiceRecorder = null
+        val outFile = File(cacheDir, "koda_voice.m4a")
+        if (discard) {
+            try { outFile.delete() } catch (_: Throwable) {}
+            result.success(mapOf("cancelled" to true))
+            return
+        }
+        try {
+            val bytes = outFile.readBytes()
+            outFile.delete()
+            if (bytes.isNotEmpty()) {
+                result.success(mapOf("base64" to Base64.encodeToString(bytes, Base64.NO_WRAP), "durationSec" to elapsedSec))
+            } else {
+                result.success(mapOf("error" to "Пустая голосовая запись"))
+            }
+        } catch (_: Throwable) {
+            result.success(mapOf("error" to "Не удалось прочитать голосовое сообщение"))
+        }
+    }
 
     private fun cancelActiveMediaRecording() {
         activeRecordRunnable?.let { activeRecordHandler?.removeCallbacks(it) }
@@ -369,6 +435,17 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4402) {
+            val cb = pendingVoiceStartResult
+            pendingVoiceStartResult = null
+            if (cb != null) {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    startVoiceNoteRecording(cb)
+                } else {
+                    cb.success(mapOf("ok" to false, "error" to "Разрешите доступ к микрофону для голосовых сообщений"))
+                }
+            }
+        }
         if (requestCode == 4401) {
             val cb = pendingRecordResult
             pendingRecordResult = null
@@ -438,6 +515,9 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onDestroy() {
         cancelActiveMediaRecording()
+        try { voiceRecorder?.stop() } catch (_: Throwable) {}
+        try { voiceRecorder?.release() } catch (_: Throwable) {}
+        voiceRecorder = null
         systemChannel = null
         releaseFx()
         super.onDestroy()

@@ -762,6 +762,7 @@ class KodaFriend {
 
 class KodaFriendProfile {
   final KodaFriend friend;
+  final KodaPinnedQuote? pinnedQuote;
   final String bannerUrl;
   final int likesCount;
   final List<KodaTrack> recentLikes;
@@ -775,6 +776,7 @@ class KodaFriendProfile {
 
   const KodaFriendProfile({
     required this.friend,
+    this.pinnedQuote,
     this.bannerUrl = '',
     this.likesCount = 0,
     this.recentLikes = const [],
@@ -820,6 +822,39 @@ class KodaShowcaseItem {
       };
 }
 
+class KodaPinnedQuote {
+  final List<String> lines;
+  final String trackTitle;
+  final String trackArtist;
+  final String trackCover;
+
+  const KodaPinnedQuote({
+    required this.lines,
+    required this.trackTitle,
+    required this.trackArtist,
+    this.trackCover = '',
+  });
+
+  bool get isEmpty => lines.isEmpty;
+
+  factory KodaPinnedQuote.fromJson(Map<String, dynamic> j) {
+    final rawL = j['lines'] is List ? (j['lines'] as List).map((e) => e.toString().trim()).where((s) => s.isNotEmpty).take(4).toList() : const <String>[];
+    return KodaPinnedQuote(
+      lines: rawL,
+      trackTitle: (j['track_title'] ?? j['trackTitle'] ?? '').toString(),
+      trackArtist: (j['track_artist'] ?? j['trackArtist'] ?? '').toString(),
+      trackCover: (j['track_cover'] ?? j['trackCover'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'lines': lines,
+        'track_title': trackTitle,
+        'track_artist': trackArtist,
+        'track_cover': trackCover,
+      };
+}
+
 class KodaUserProfile {
   final int id;
   final String displayName;
@@ -838,6 +873,7 @@ class KodaUserProfile {
   final String discordHandle;
   final String customLink;
   final List<KodaShowcaseItem> showcaseItems;
+  final KodaPinnedQuote? pinnedQuote;
 
   const KodaUserProfile({
     required this.id,
@@ -857,6 +893,7 @@ class KodaUserProfile {
     this.discordHandle = '',
     this.customLink = '',
     this.showcaseItems = const [],
+    this.pinnedQuote,
   });
 
   KodaUserProfile copyWith({
@@ -876,6 +913,8 @@ class KodaUserProfile {
     String? discordHandle,
     String? customLink,
     List<KodaShowcaseItem>? showcaseItems,
+    KodaPinnedQuote? pinnedQuote,
+    bool clearPinnedQuote = false,
   }) {
     return KodaUserProfile(
       id: id,
@@ -895,12 +934,15 @@ class KodaUserProfile {
       discordHandle: discordHandle ?? this.discordHandle,
       customLink: customLink ?? this.customLink,
       showcaseItems: showcaseItems ?? this.showcaseItems,
+      pinnedQuote: clearPinnedQuote ? null : (pinnedQuote ?? this.pinnedQuote),
     );
   }
 
   factory KodaUserProfile.fromJson(Map<String, dynamic> j) {
     final u = (j['username'] ?? '').toString().trim();
     final rawShow = j['showcase_items'] ?? j['showcaseItems'];
+    final rawQ = j['pinned_quote'] ?? j['pinnedQuote'];
+    final parsedQ = rawQ is Map ? KodaPinnedQuote.fromJson(Map<String, dynamic>.from(rawQ)) : null;
     return KodaUserProfile(
       id: (j['tg_id'] is num) ? (j['tg_id'] as num).toInt() : ((j['id'] is num) ? (j['id'] as num).toInt() : 0),
       displayName: (j['display_name'] ?? j['displayName'] ?? 'Слушатель KODA').toString(),
@@ -921,6 +963,7 @@ class KodaUserProfile {
       showcaseItems: rawShow is List
           ? rawShow.whereType<Map>().map((e) => KodaShowcaseItem.fromJson(Map<String, dynamic>.from(e))).take(3).toList()
           : const [],
+      pinnedQuote: (parsedQ != null && !parsedQ.isEmpty) ? parsedQ : null,
     );
   }
 
@@ -942,6 +985,7 @@ class KodaUserProfile {
         'discord_handle': discordHandle,
         'custom_link': customLink,
         'showcase_items': showcaseItems.map((e) => e.toJson()).toList(),
+        'pinned_quote': pinnedQuote?.toJson(),
       };
 }
 
@@ -2131,9 +2175,14 @@ class KodaChatMessage {
   final bool isAdmin;
   final String text;
   final KodaTrack? track;
+  final String stickerId;
+  final String imageUrl;
+  final String voiceUrl;
+  final int voiceDuration;
   final String replyToSender;
   final String replyToText;
   final int createdAtMs;
+  final bool isPending;
 
   const KodaChatMessage({
     required this.id,
@@ -2143,9 +2192,14 @@ class KodaChatMessage {
     this.isAdmin = false,
     required this.text,
     this.track,
+    this.stickerId = '',
+    this.imageUrl = '',
+    this.voiceUrl = '',
+    this.voiceDuration = 0,
     this.replyToSender = '',
     this.replyToText = '',
     this.createdAtMs = 0,
+    this.isPending = false,
   });
 
   factory KodaChatMessage.fromJson(Map<String, dynamic> j) => KodaChatMessage(
@@ -2156,10 +2210,46 @@ class KodaChatMessage {
         isAdmin: j['is_admin'] == true,
         text: (j['text'] ?? '').toString(),
         track: j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : null,
+        stickerId: (j['sticker_id'] ?? '').toString(),
+        imageUrl: (j['image_url'] ?? '').toString(),
+        voiceUrl: (j['voice_url'] ?? '').toString(),
+        voiceDuration: (j['voice_duration'] is num) ? (j['voice_duration'] as num).toInt() : 0,
         replyToSender: (j['reply_to_sender'] ?? '').toString(),
         replyToText: (j['reply_to_text'] ?? '').toString(),
         createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
       );
+}
+
+class KodaChatTheme {
+  final String accentHex;
+  final String wallpaper; // 'dots' | 'aura' | 'matrix' | 'oled' | 'photo'
+  final String bgImageUrl;
+  final String updatedByName;
+  final bool isShared;
+
+  const KodaChatTheme({
+    this.accentHex = '#C5FB06',
+    this.wallpaper = 'dots',
+    this.bgImageUrl = '',
+    this.updatedByName = '',
+    this.isShared = false,
+  });
+
+  factory KodaChatTheme.fromJson(Map<String, dynamic> j, {bool shared = false}) => KodaChatTheme(
+        accentHex: (j['accent_hex'] ?? j['accentHex'] ?? '#C5FB06').toString(),
+        wallpaper: (j['wallpaper'] ?? 'dots').toString(),
+        bgImageUrl: (j['bg_image_url'] ?? j['bgImageUrl'] ?? '').toString(),
+        updatedByName: (j['updated_by_name'] ?? '').toString(),
+        isShared: shared || j['isShared'] == true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'accent_hex': accentHex,
+        'wallpaper': wallpaper,
+        'bg_image_url': bgImageUrl,
+        'updated_by_name': updatedByName,
+        'isShared': isShared,
+      };
 }
 
 class KodaDmThread {

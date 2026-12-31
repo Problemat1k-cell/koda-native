@@ -51,6 +51,64 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
     }
   }
 
+  Widget _buildFriendPinnedQuote(KodaPalette p, KodaPinnedQuote pq) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(13, 12, 12, 11),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.lime.withValues(alpha: 0.30), width: 0.8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 3,
+                height: (pq.lines.length * 19.0).clamp(22.0, 72.0).toDouble(),
+                margin: const EdgeInsets.only(right: 10, top: 2),
+                decoration: BoxDecoration(color: p.lime, borderRadius: BorderRadius.circular(999)),
+              ),
+              Expanded(
+                child: Text(
+                  '«${pq.lines.join('\n')}»',
+                  style: KodaType.body(p.text, size: 13.5, weight: FontWeight.w600).copyWith(fontStyle: FontStyle.italic, height: 1.36),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          KodaTapScale(
+            scale: 0.98,
+            onTap: () async {
+              final sr = await widget.store.api.search('${pq.trackArtist} ${pq.trackTitle}'.trim());
+              if (sr.tracks.isNotEmpty) {
+                widget.store.playTracks([sr.tracks.first], 0, contextLabel: 'Цитата друга');
+              }
+            },
+            child: Row(
+              children: [
+                KodaCoverArt(url: pq.trackCover, size: 28, radius: 7),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${pq.trackTitle} · ${pq.trackArtist}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: KodaType.caption(p.text2, size: 11.5, weight: FontWeight.w600),
+                  ),
+                ),
+                KodaVectorIcon(KodaIcon.play, size: 13, color: p.lime),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = KodaPalette.of(context);
@@ -187,6 +245,10 @@ class _KodaFriendProfileScreenState extends State<KodaFriendProfileScreen> {
                           if (friend.bio.isNotEmpty) ...[
                             const SizedBox(height: 10),
                             Text(friend.bio, style: KodaType.body(p.text2, size: 13.5)),
+                          ],
+                          if (d != null && d.pinnedQuote != null && !d.pinnedQuote!.isEmpty) ...[
+                            const SizedBox(height: 12),
+                            _buildFriendPinnedQuote(p, d.pinnedQuote!),
                           ],
                           const SizedBox(height: 16),
 

@@ -529,7 +529,7 @@ class _KodaSettingsScreenState extends State<KodaSettingsScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Text(
-                  'KODA 6.4.0',
+                  'KODA 6.5.0',
                   style: KodaType.monoStyle(p.text2, size: 12, weight: FontWeight.w700, spacing: 1.8),
                 ),
               ),

@@ -350,6 +350,90 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
     );
   }
 
+  Widget _buildPinnedQuoteCard(
+    KodaPalette p,
+    KodaPinnedQuote q, {
+    required Color accentColor,
+    bool removable = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 13, 12, 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(p.surface, accentColor, p.isLight ? 0.08 : 0.10)!,
+            p.surface.withValues(alpha: 0.92),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: accentColor.withValues(alpha: 0.30), width: 0.85),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 3,
+                height: (q.lines.length * 20.0).clamp(24.0, 76.0).toDouble(),
+                margin: const EdgeInsets.only(right: 11, top: 2),
+                decoration: BoxDecoration(color: accentColor, borderRadius: BorderRadius.circular(999)),
+              ),
+              Expanded(
+                child: Text(
+                  '«${q.lines.join('\n')}»',
+                  style: KodaType.body(p.text, size: 14, weight: FontWeight.w600).copyWith(fontStyle: FontStyle.italic, height: 1.38),
+                ),
+              ),
+              if (removable)
+                GestureDetector(
+                  onTap: () => widget.store.clearPinnedQuote(),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 6, top: 2),
+                    child: KodaVectorIcon(KodaIcon.close, size: 14, color: p.text3),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          KodaTapScale(
+            scale: 0.98,
+            onTap: () async {
+              final sr = await widget.store.api.search('${q.trackArtist} ${q.trackTitle}'.trim());
+              if (sr.tracks.isNotEmpty) {
+                unawaited(widget.store.playTracks([sr.tracks.first], 0, contextLabel: 'Цитата профиля'));
+              }
+            },
+            child: Row(
+              children: [
+                KodaCoverArt(url: q.trackCover, size: 30, radius: 7, fallbackArtist: q.trackArtist, fallbackTitle: q.trackTitle),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(q.trackTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 12.5, weight: FontWeight.w700)),
+                      Text(q.trackArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text3, size: 11)),
+                    ],
+                  ),
+                ),
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(color: accentColor.withValues(alpha: 0.16), shape: BoxShape.circle),
+                  child: Center(child: KodaVectorIcon(KodaIcon.play, size: 11, color: accentColor)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _hubShortcutRow(KodaPalette p) {
     final store = widget.store;
     return Padding(
@@ -931,9 +1015,17 @@ class _KodaProfileScreenState extends State<KodaProfileScreen> {
           ),
         ),
 
-        const SizedBox(height: 18),
+        if (prof.pinnedQuote != null && !prof.pinnedQuote!.isEmpty) ...[
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: _buildPinnedQuoteCard(p, prof.pinnedQuote!, accentColor: profAccent, removable: true),
+          ),
+        ],
 
-        // 3 Hub Tiles: Статистика | Вкус | Комнаты & Чаты
+        const SizedBox(height: 16),
+
+        // 3 Hub Tiles: Статистика | Вкус | Чаты
         _hubShortcutRow(p),
 
         // Shared Listening (Jam) Quick Card

@@ -272,6 +272,33 @@ class _KodaQuoteCardSheetState extends State<KodaQuoteCardSheet> {
               }),
             ),
             const SizedBox(height: 14),
+            KodaTapScale(
+              scale: 0.97,
+              onTap: () async {
+                widget.store.hapticMedium();
+                await widget.store.pinQuoteToProfile(widget.track, widget.lines);
+                if (mounted) Navigator.of(context).pop();
+              },
+              child: Container(
+                width: double.infinity,
+                height: 46,
+                margin: const EdgeInsets.only(bottom: 10),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: p.lime.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.lime.withValues(alpha: 0.48), width: 0.9),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    KodaVectorIcon(KodaIcon.bookmark, size: 16, color: p.lime, filled: true),
+                    const SizedBox(width: 8),
+                    Text('Закрепить цитату в своём профиле', style: KodaType.title(p.lime, size: 13.5, weight: FontWeight.w700)),
+                  ],
+                ),
+              ),
+            ),
             Row(
               children: [
                 Expanded(

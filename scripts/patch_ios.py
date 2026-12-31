@@ -800,6 +800,8 @@ final class KodaSystemPlugin {
   private static var activeRecorder: AVAudioRecorder?
   private static var activeRecordResult: FlutterResult?
   private static var activeRecordWorkItem: DispatchWorkItem?
+  private static var voiceRecorder: AVAudioRecorder?
+  private static var voiceStartTime: Date?
   private static var wasInBackground: Bool = false
   private static var resignedAt: Date?
 
@@ -857,6 +859,12 @@ final class KodaSystemPlugin {
       case "cancelAudioRecording":
         KodaSystemPlugin.cancelAudioRecording()
         result(true)
+      case "startVoiceRecord":
+        KodaSystemPlugin.startVoiceRecord(result: result)
+      case "stopVoiceRecord":
+        let args = call.arguments as? [String: Any]
+        let discard = (args?["discard"] as? Bool) ?? false
+        KodaSystemPlugin.stopVoiceRecord(discard: discard, result: result)
       case "updateWidget":
         if let args = call.arguments as? [String: Any] {
           let title = args["title"] as? String ?? "Моя волна"
@@ -982,6 +990,70 @@ final class KodaSystemPlugin {
     if let pending = activeRecordResult {
       activeRecordResult = nil
       pending(["cancelled": true])
+    }
+  }
+
+  private static func startVoiceRecord(result: @escaping FlutterResult) {
+    let session = AVAudioSession.sharedInstance()
+    requestMicPermission { granted in
+      guard granted else {
+        DispatchQueue.main.async {
+          result(["ok": false, "error": "Разрешите доступ к микрофону в Настройках iPhone"])
+        }
+        return
+      }
+      DispatchQueue.main.async {
+        cancelAudioRecordingOnMain()
+        voiceRecorder?.stop()
+        voiceRecorder = nil
+        let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_voice.m4a")
+        try? FileManager.default.removeItem(at: outUrl)
+        do {
+          try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+          try session.setActive(true)
+          let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 64000,
+            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
+          ]
+          let rec = try AVAudioRecorder(url: outUrl, settings: settings)
+          voiceRecorder = rec
+          voiceStartTime = Date()
+          rec.record()
+          result(["ok": true])
+        } catch {
+          try? session.setCategory(.playback, mode: .default, options: [])
+          try? session.setActive(true)
+          result(["ok": false, "error": "Не удалось запустить запись голоса"])
+        }
+      }
+    }
+  }
+
+  private static func stopVoiceRecord(discard: Bool, result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      let elapsed = voiceStartTime.map { max(1, Int(Date().timeIntervalSince($0).rounded())) } ?? 1
+      voiceStartTime = nil
+      voiceRecorder?.stop()
+      voiceRecorder = nil
+      let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_voice.m4a")
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(.playback, mode: .default, options: [])
+      try? session.setActive(true)
+      if discard {
+        try? FileManager.default.removeItem(at: outUrl)
+        result(["cancelled": true])
+        return
+      }
+      let data = try? Data(contentsOf: outUrl)
+      try? FileManager.default.removeItem(at: outUrl)
+      if let d = data, !d.isEmpty {
+        result(["base64": d.base64EncodedString(), "durationSec": elapsed])
+      } else {
+        result(["error": "Пустая голосовая запись"])
+      }
     }
   }
 
@@ -1414,9 +1486,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.4.0</string>
+    <string>6.5.0</string>
     <key>CFBundleVersion</key>
-    <string>640</string>
+    <string>650</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

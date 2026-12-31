@@ -60,14 +60,41 @@ class _KodaSearchScreenState extends State<KodaSearchScreen> {
       });
       return;
     }
-    _deb = Timer(const Duration(milliseconds: 520), () => _run(q, saveHistory: false));
+    final instant = _buildInstantLocalPreview(q);
+    if (instant != null && _result == null) {
+      setState(() => _result = instant);
+    }
+    _deb = Timer(const Duration(milliseconds: 200), () => _run(q, saveHistory: false));
+  }
+
+  KodaSearchResult? _buildInstantLocalPreview(String q) {
+    final norm = KodaTrack.normalizeSearchText(q);
+    if (norm.length < 2) return null;
+    final seenT = <String>{};
+    final localTracks = <KodaTrack>[];
+    for (final t in [...widget.store.likes, ...widget.store.recentTracks]) {
+      if (KodaTrack.normalizeSearchText('${t.artistsDisplay} ${t.title}').contains(norm) && seenT.add(t.trackKey)) {
+        localTracks.add(t);
+        if (localTracks.length >= 6) break;
+      }
+    }
+    final localArtists = widget.store.favoriteArtists
+        .where((a) => KodaTrack.normalizeSearchText(a.name).contains(norm))
+        .take(4)
+        .toList();
+    if (localTracks.isEmpty && localArtists.isEmpty) return null;
+    return KodaSearchResult(tracks: localTracks, artists: localArtists);
   }
 
   Future<void> _run(String q, {required bool saveHistory}) async {
     final clean = q.trim();
     if (clean.isEmpty) return;
     final mySeq = ++_seq;
-    setState(() => _searching = true);
+    final instant = _buildInstantLocalPreview(clean);
+    setState(() {
+      _searching = true;
+      if (instant != null) _result = instant;
+    });
     if (saveHistory) widget.store.addSearchHistory(clean);
     final res = await widget.store.api.search(clean, provider: _provider);
     if (!mounted || mySeq != _seq) return;

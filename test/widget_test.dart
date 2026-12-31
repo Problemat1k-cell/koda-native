@@ -459,4 +459,37 @@ void main() {
     final news = KodaNewsPost.fromJson({'id': 'n1', 'title': 'KODA 6.3', 'text': 'Update', 'tag': 'v6.3.0', 'created_at': 123});
     expect(news.tag, 'v6.3.0');
   });
+
+  test('v6.5 PinnedQuote, ChatTheme & rich ChatMessage (sticker/photo/voice) serialize cleanly', () {
+    const q = KodaPinnedQuote(
+      lines: ['Ночной город не спит', 'Музыка держит ритм'],
+      trackTitle: 'sleep mode',
+      trackArtist: 'onda andar',
+      trackCover: 'https://example.com/c.jpg',
+    );
+    final prof = const KodaUserProfile(id: 42, displayName: 'Egor', pinnedQuote: q);
+    final restoredProf = KodaUserProfile.fromJson(prof.toJson());
+    expect(restoredProf.pinnedQuote, isNotNull);
+    expect(restoredProf.pinnedQuote!.lines.length, 2);
+    expect(restoredProf.pinnedQuote!.trackTitle, 'sleep mode');
+
+    final th = KodaChatTheme.fromJson(const {'accent_hex': '#FF3D8B', 'wallpaper': 'aura', 'updated_by_name': 'Maffin'}, shared: true);
+    expect(th.accentHex, '#FF3D8B');
+    expect(th.wallpaper, 'aura');
+    expect(th.isShared, isTrue);
+
+    final msg = KodaChatMessage.fromJson(const {
+      'id': 'dm_1',
+      'sender_tg_id': 42,
+      'sender_name': 'Egor',
+      'text': '',
+      'sticker_id': 'vibe_imba',
+      'image_url': 'https://example.com/p.jpg',
+      'voice_url': 'https://example.com/v.m4a',
+      'voice_duration': 12,
+    });
+    expect(msg.stickerId, 'vibe_imba');
+    expect(msg.imageUrl, 'https://example.com/p.jpg');
+    expect(msg.voiceDuration, 12);
+  });
 }
