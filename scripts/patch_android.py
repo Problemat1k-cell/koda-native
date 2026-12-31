@@ -208,6 +208,9 @@ class MainActivity : AudioServiceActivity() {
                     val discard = call.argument<Boolean>("discard") ?: false
                     stopVoiceNoteRecording(discard, result)
                 }
+                "transcribeVoice" -> {
+                    result.success(mapOf("unsupported" to true))
+                }
                 "updateWidget" -> {
                     val title = call.argument<String>("title") ?: "Моя волна"
                     val artist = call.argument<String>("artist") ?: "KODA Music"

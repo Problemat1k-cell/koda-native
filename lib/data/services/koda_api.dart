@@ -2588,6 +2588,7 @@ class KodaApiClient {
     String token, {
     required String kind,
     required String base64Data,
+    String ext = '',
   }) async {
     try {
       final resp = await _http
@@ -2596,10 +2597,10 @@ class KodaApiClient {
             headers: _headers(sessionToken: token),
             body: jsonEncode({
               'action': 'chat_upload_media',
-              'payload': {'kind': kind, 'base64': base64Data},
+              'payload': {'kind': kind, 'base64': base64Data, if (ext.isNotEmpty) 'ext': ext},
             }),
           )
-          .timeout(const Duration(seconds: 18));
+          .timeout(const Duration(seconds: 22));
       final d = jsonDecode(utf8.decode(resp.bodyBytes));
       if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['url'] != null) {
         return (url: d['url'].toString(), error: null);
@@ -2610,11 +2611,118 @@ class KodaApiClient {
     }
   }
 
+  Future<List<KodaGifItem>> searchChatMedia({
+    String query = '',
+    bool stickers = false,
+    String? sessionToken,
+  }) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: sessionToken),
+            body: jsonEncode({
+              'action': 'media_search',
+              'payload': {'query': query, 'stickers': stickers, 'limit': 24},
+            }),
+          )
+          .timeout(const Duration(seconds: 9));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['items'] is List) {
+          return (d['items'] as List)
+              .whereType<Map>()
+              .map((m) => KodaGifItem.fromJson(Map<String, dynamic>.from(m)))
+              .where((x) => x.url.isNotEmpty)
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<({String? text, String? error})> transcribeVoiceRemote(String voiceUrl, {String? sessionToken}) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: sessionToken),
+            body: jsonEncode({'action': 'transcribe_voice', 'payload': {'voice_url': voiceUrl}}),
+          )
+          .timeout(const Duration(seconds: 22));
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 200 && d is Map && d['ok'] == true && d['text'] != null) {
+        return (text: d['text'].toString(), error: null);
+      }
+      return (text: null, error: (d is Map ? d['error']?.toString() : null) ?? 'Речь не распознана');
+    } catch (_) {
+      return (text: null, error: 'Не удалось распознать голосовое');
+    }
+  }
+
+  Future<List<KodaCustomSticker>> fetchCustomStickers(String token) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'stickers_list', 'payload': const {}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['stickers'] is List) {
+          return (d['stickers'] as List).whereType<Map>().map((m) => KodaCustomSticker.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<KodaCustomSticker>?> addCustomSticker(String token, String url, {bool isAnimated = false}) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'stickers_add', 'payload': {'url': url, 'is_animated': isAnimated}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['stickers'] is List) {
+          return (d['stickers'] as List).whereType<Map>().map((m) => KodaCustomSticker.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaCustomSticker>?> deleteCustomSticker(String token, String id) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'stickers_delete', 'payload': {'id': id}}),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['stickers'] is List) {
+          return (d['stickers'] as List).whereType<Map>().map((m) => KodaCustomSticker.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<List<KodaChatMessage>?> sendCommunityChat(
     String token, {
     required String text,
     KodaTrack? track,
-    String stickerId = '',
+    String stickerUrl = '',
+    String gifUrl = '',
     String imageUrl = '',
     String voiceUrl = '',
     int voiceDuration = 0,
@@ -2631,7 +2739,8 @@ class KodaApiClient {
               'payload': {
                 'text': text,
                 if (track != null) 'track': track.toJson(),
-                if (stickerId.isNotEmpty) 'sticker_id': stickerId,
+                if (stickerUrl.isNotEmpty) 'sticker_url': stickerUrl,
+                if (gifUrl.isNotEmpty) 'gif_url': gifUrl,
                 if (imageUrl.isNotEmpty) 'image_url': imageUrl,
                 if (voiceUrl.isNotEmpty) 'voice_url': voiceUrl,
                 if (voiceDuration > 0) 'voice_duration': voiceDuration,
@@ -2641,6 +2750,44 @@ class KodaApiClient {
             }),
           )
           .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaChatMessage>?> toggleCommunityReaction(String token, String msgId, String reaction) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'community_chat_react', 'payload': {'id': msgId, 'reaction': reaction}}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaChatMessage>?> saveCommunityTranscript(String token, String msgId, String transcript) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'community_chat_save_transcript', 'payload': {'id': msgId, 'transcript': transcript}}),
+          )
+          .timeout(const Duration(seconds: 8));
       if (resp.statusCode == 200) {
         final d = jsonDecode(utf8.decode(resp.bodyBytes));
         if (d is Map && d['ok'] == true && d['messages'] is List) {
@@ -2722,9 +2869,7 @@ class KodaApiClient {
   Future<KodaChatTheme?> setSharedDmTheme(
     String token,
     int friendTgId, {
-    String accentHex = '#C5FB06',
-    String wallpaper = 'dots',
-    String bgImageUrl = '',
+    required KodaChatTheme theme,
     bool reset = false,
   }) async {
     try {
@@ -2736,9 +2881,18 @@ class KodaApiClient {
               'action': 'dm_set_theme',
               'payload': {
                 'friend_tg_id': friendTgId,
-                'accent_hex': accentHex,
-                'wallpaper': wallpaper,
-                'bg_image_url': bgImageUrl,
+                'accent_hex': theme.accentHex,
+                'my_bubble_hex': theme.myBubbleHex,
+                'wallpaper': theme.wallpaper,
+                'bg_image_url': theme.bgImageUrl,
+                'bg_dim': theme.bgDim,
+                'bg_blur': theme.bgBlur,
+                'bubble_style': theme.bubbleStyle,
+                'bubble_radius': theme.bubbleRadius,
+                'bubble_opacity': theme.bubbleOpacity,
+                'bubble_tail': theme.bubbleTail,
+                'input_style': theme.inputStyle,
+                'font_size': theme.fontSize,
                 'reset': reset,
               },
             }),
@@ -2754,12 +2908,51 @@ class KodaApiClient {
     return null;
   }
 
+  Future<List<KodaChatMessage>?> toggleDmReaction(String token, int friendTgId, String msgId, String reaction) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'dm_react', 'payload': {'friend_tg_id': friendTgId, 'id': msgId, 'reaction': reaction}}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<KodaChatMessage>?> saveDmTranscript(String token, int friendTgId, String msgId, String transcript) async {
+    try {
+      final resp = await _http
+          .post(
+            Uri.parse('$baseUrl/api/library'),
+            headers: _headers(sessionToken: token),
+            body: jsonEncode({'action': 'dm_save_transcript', 'payload': {'friend_tg_id': friendTgId, 'id': msgId, 'transcript': transcript}}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final d = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (d is Map && d['ok'] == true && d['messages'] is List) {
+          return (d['messages'] as List).whereType<Map>().map((m) => KodaChatMessage.fromJson(Map<String, dynamic>.from(m))).toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<List<KodaChatMessage>?> sendDmMessage(
     String token,
     int friendTgId, {
     required String text,
     KodaTrack? track,
-    String stickerId = '',
+    String stickerUrl = '',
+    String gifUrl = '',
     String imageUrl = '',
     String voiceUrl = '',
     int voiceDuration = 0,
@@ -2777,7 +2970,8 @@ class KodaApiClient {
                 'friend_tg_id': friendTgId,
                 'text': text,
                 if (track != null) 'track': track.toJson(),
-                if (stickerId.isNotEmpty) 'sticker_id': stickerId,
+                if (stickerUrl.isNotEmpty) 'sticker_url': stickerUrl,
+                if (gifUrl.isNotEmpty) 'gif_url': gifUrl,
                 if (imageUrl.isNotEmpty) 'image_url': imageUrl,
                 if (voiceUrl.isNotEmpty) 'voice_url': voiceUrl,
                 if (voiceDuration > 0) 'voice_duration': voiceDuration,

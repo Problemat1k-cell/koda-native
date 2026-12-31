@@ -44,7 +44,8 @@ if os.path.exists(plist_path):
     }
     pl["NSPhotoLibraryUsageDescription"] = "Выбор фото для аватара, баннера профиля и обложек релизов KODA"
     pl["NSCameraUsageDescription"] = "Съёмка фото для профиля KODA"
-    pl["NSMicrophoneUsageDescription"] = "Доступ к микрофону нужен для распознавания музыки вокруг в KODA Music"
+    pl["NSMicrophoneUsageDescription"] = "Доступ к микрофону нужен для голосовых сообщений и распознавания музыки в KODA Music"
+    pl["NSSpeechRecognitionUsageDescription"] = "Распознавание речи используется для расшифровки голосовых сообщений в чатах KODA Music"
     pl["CFBundleURLTypes"] = [
         {
             "CFBundleTypeRole": "Editor",
@@ -108,6 +109,7 @@ if os.path.exists(appdel_path):
                 "import MediaPlayer\n"
                 "import MediaToolbox\n"
                 "import Network\n"
+                "import Speech\n"
                 "import ObjectiveC.runtime\n"
                 "import os.lock\n"
                 "import Security\n"
@@ -865,6 +867,10 @@ final class KodaSystemPlugin {
         let args = call.arguments as? [String: Any]
         let discard = (args?["discard"] as? Bool) ?? false
         KodaSystemPlugin.stopVoiceRecord(discard: discard, result: result)
+      case "transcribeVoice":
+        let args = call.arguments as? [String: Any]
+        let urlStr = (args?["url"] as? String) ?? ""
+        KodaSystemPlugin.transcribeVoice(urlStr: urlStr, result: result)
       case "updateWidget":
         if let args = call.arguments as? [String: Any] {
           let title = args["title"] as? String ?? "Моя волна"
@@ -1003,9 +1009,9 @@ final class KodaSystemPlugin {
         return
       }
       DispatchQueue.main.async {
-        cancelAudioRecordingOnMain()
-        voiceRecorder?.stop()
-        voiceRecorder = nil
+        KodaSystemPlugin.cancelAudioRecordingOnMain()
+        KodaSystemPlugin.voiceRecorder?.stop()
+        KodaSystemPlugin.voiceRecorder = nil
         let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_voice.m4a")
         try? FileManager.default.removeItem(at: outUrl)
         do {
@@ -1019,8 +1025,8 @@ final class KodaSystemPlugin {
             AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
           ]
           let rec = try AVAudioRecorder(url: outUrl, settings: settings)
-          voiceRecorder = rec
-          voiceStartTime = Date()
+          KodaSystemPlugin.voiceRecorder = rec
+          KodaSystemPlugin.voiceStartTime = Date()
           rec.record()
           result(["ok": true])
         } catch {
@@ -1034,10 +1040,10 @@ final class KodaSystemPlugin {
 
   private static func stopVoiceRecord(discard: Bool, result: @escaping FlutterResult) {
     DispatchQueue.main.async {
-      let elapsed = voiceStartTime.map { max(1, Int(Date().timeIntervalSince($0).rounded())) } ?? 1
-      voiceStartTime = nil
-      voiceRecorder?.stop()
-      voiceRecorder = nil
+      let elapsed = KodaSystemPlugin.voiceStartTime.map { max(1, Int(Date().timeIntervalSince($0).rounded())) } ?? 1
+      KodaSystemPlugin.voiceStartTime = nil
+      KodaSystemPlugin.voiceRecorder?.stop()
+      KodaSystemPlugin.voiceRecorder = nil
       let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_voice.m4a")
       let session = AVAudioSession.sharedInstance()
       try? session.setCategory(.playback, mode: .default, options: [])
@@ -1054,6 +1060,87 @@ final class KodaSystemPlugin {
       } else {
         result(["error": "Пустая голосовая запись"])
       }
+    }
+  }
+
+  private static func transcribeVoice(urlStr: String, result: @escaping FlutterResult) {
+    guard let remoteUrl = URL(string: urlStr), !urlStr.isEmpty else {
+      result(["ok": false, "error": "Некорректная ссылка на голосовое"])
+      return
+    }
+    SFSpeechRecognizer.requestAuthorization { authStatus in
+      guard authStatus == .authorized else {
+        DispatchQueue.main.async {
+          result(["ok": false, "error": "Разрешите распознавание речи в Настройках iPhone"])
+        }
+        return
+      }
+      let task = URLSession.shared.downloadTask(with: remoteUrl) { tempUrl, _, dlErr in
+        guard let srcUrl = tempUrl, dlErr == nil else {
+          DispatchQueue.main.async {
+            result(["ok": false, "error": "Не удалось загрузить голосовое для расшифровки"])
+          }
+          return
+        }
+        let localUrl = FileManager.default.temporaryDirectory.appendingPathComponent("koda_stt_\(Int(Date().timeIntervalSince1970)).m4a")
+        try? FileManager.default.removeItem(at: localUrl)
+        do {
+          try FileManager.default.copyItem(at: srcUrl, to: localUrl)
+        } catch {
+          DispatchQueue.main.async {
+            result(["ok": false, "error": "Ошибка подготовки аудио"])
+          }
+          return
+        }
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ru-RU")) ?? SFSpeechRecognizer()
+        guard let rec = recognizer, rec.isAvailable else {
+          try? FileManager.default.removeItem(at: localUrl)
+          DispatchQueue.main.async {
+            result(["ok": false, "error": "Распознавание речи сейчас недоступно"])
+          }
+          return
+        }
+        DispatchQueue.main.async {
+          let req = SFSpeechURLRecognitionRequest(url: localUrl)
+          req.shouldReportPartialResults = false
+          var didReply = false
+          var bestText = ""
+          let finishOnMain: (String?, String?) -> Void = { text, errMsg in
+            if didReply { return }
+            didReply = true
+            try? FileManager.default.removeItem(at: localUrl)
+            if let t = text, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              result(["ok": true, "text": t.trimmingCharacters(in: .whitespacesAndNewlines)])
+            } else {
+              result(["ok": false, "error": errMsg ?? "Речь не распознана"])
+            }
+          }
+          let recTask = rec.recognitionTask(with: req) { recRes, recErr in
+            let candidate = recRes?.bestTranscription.formattedString ?? ""
+            let isFinal = recRes?.isFinal ?? false
+            let hasErr = recErr != nil
+            DispatchQueue.main.async {
+              if !candidate.isEmpty { bestText = candidate }
+              if isFinal {
+                finishOnMain(bestText, nil)
+              } else if hasErr {
+                if !bestText.isEmpty {
+                  finishOnMain(bestText, nil)
+                } else {
+                  finishOnMain(nil, "Не удалось разобрать речь")
+                }
+              }
+            }
+          }
+          DispatchQueue.main.asyncAfter(deadline: .now() + 18.0) {
+            if !didReply {
+              recTask.cancel()
+              finishOnMain(bestText.isEmpty ? nil : bestText, "Время ожидания расшифровки истекло")
+            }
+          }
+        }
+      }
+      task.resume()
     }
   }
 
@@ -1486,9 +1573,9 @@ WIDGET_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.5.0</string>
+    <string>6.6.0</string>
     <key>CFBundleVersion</key>
-    <string>650</string>
+    <string>660</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

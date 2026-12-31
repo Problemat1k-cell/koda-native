@@ -1,4 +1,4 @@
-// KODA Library API v2.0 (Telegram Mini App + Standalone App Session Tokens & /login 6-Digit Sync)
+// KODA Library API v2.0 · KODA v6.6.0 (Custom Stickers, Animated GIFs, Reactions, Voice STT & Chat Themes)
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
@@ -73,7 +73,7 @@ function sanitizeSafeUrl(raw, maxLen = 500) {
   }
 }
 
-function sanitizeMediaOrImageUrl(raw, maxDataLen = 450000) {
+function sanitizeMediaOrImageUrl(raw, maxDataLen = 650000) {
   const s = String(raw || '').trim();
   if (!s) return '';
   if (/^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
@@ -1468,6 +1468,124 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true });
       }
 
+      if (preBody.action === 'media_search') {
+        const hasClientHdr = String(req.headers['x-koda-client'] || '').trim() === 'koda-native-v5';
+        if (!tgId && !hasClientHdr) {
+          return res.status(403).json({ ok: false, error: 'Forbidden' });
+        }
+        const q = String(preBody.payload?.query || '').trim().slice(0, 80);
+        const stickersOnly = preBody.payload?.stickers === true;
+        const limit = Math.max(8, Math.min(30, Number(preBody.payload?.limit || 24)));
+        const tenorKey = String(process.env.TENOR_API_KEY || 'LIVDSRZULELA').trim();
+        const items = [];
+        try {
+          const base = q
+            ? `https://g.tenor.com/v1/search?q=${encodeURIComponent(q)}&key=${encodeURIComponent(tenorKey)}&limit=${limit}&locale=ru_RU&media_filter=minimal${stickersOnly ? '&searchfilter=sticker' : ''}`
+            : `https://g.tenor.com/v1/trending?key=${encodeURIComponent(tenorKey)}&limit=${limit}&locale=ru_RU&media_filter=minimal${stickersOnly ? '&searchfilter=sticker' : ''}`;
+          const r = await fetch(base, { headers: { 'User-Agent': 'KODA-Music/6.6' } });
+          if (r.ok) {
+            const d = await r.json();
+            const list = Array.isArray(d?.results) ? d.results : [];
+            for (const it of list) {
+              const media = Array.isArray(it?.media) && it.media[0] ? it.media[0] : {};
+              const fullUrl =
+                media.gif_transparent?.url ||
+                media.tinygif_transparent?.url ||
+                media.webp_transparent?.url ||
+                media.mediumgif?.url ||
+                media.gif?.url ||
+                media.tinygif?.url ||
+                '';
+              const prevUrl =
+                media.tinygif_transparent?.url ||
+                media.nanogif_transparent?.url ||
+                media.tinygif?.url ||
+                media.nanogif?.url ||
+                fullUrl;
+              if (fullUrl) {
+                items.push({
+                  id: String(it.id || '').slice(0, 48),
+                  title: String(it.content_description || it.title || '').slice(0, 64),
+                  url: sanitizeSafeUrl(fullUrl, 600),
+                  preview_url: sanitizeSafeUrl(prevUrl, 600) || sanitizeSafeUrl(fullUrl, 600),
+                  is_sticker: stickersOnly
+                });
+              }
+            }
+          }
+        } catch {}
+
+        // Fallback to Giphy beta/configured key if Tenor returned empty
+        if (!items.length) {
+          const giphyKey = String(process.env.GIPHY_API_KEY || 'dc6zaTOxFJmzC').trim();
+          try {
+            const kindPath = stickersOnly ? 'stickers' : 'gifs';
+            const gUrl = q
+              ? `https://api.giphy.com/v1/${kindPath}/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(q)}&limit=${limit}&lang=ru`
+              : `https://api.giphy.com/v1/${kindPath}/trending?api_key=${encodeURIComponent(giphyKey)}&limit=${limit}`;
+            const gr = await fetch(gUrl, { headers: { 'User-Agent': 'KODA-Music/6.6' } });
+            if (gr.ok) {
+              const gd = await gr.json();
+              for (const it of (Array.isArray(gd?.data) ? gd.data : [])) {
+                const imgs = it?.images || {};
+                const fullUrl = imgs.fixed_height?.url || imgs.original?.url || '';
+                const prevUrl = imgs.fixed_width_small?.url || imgs.fixed_height_small?.url || fullUrl;
+                if (fullUrl) {
+                  items.push({
+                    id: String(it.id || '').slice(0, 48),
+                    title: String(it.title || '').slice(0, 64),
+                    url: sanitizeSafeUrl(fullUrl, 600),
+                    preview_url: sanitizeSafeUrl(prevUrl, 600) || sanitizeSafeUrl(fullUrl, 600),
+                    is_sticker: stickersOnly
+                  });
+                }
+              }
+            }
+          } catch {}
+        }
+
+        return res.status(200).json({ ok: true, items: items.filter(x => x.url) });
+      }
+
+      if (preBody.action === 'transcribe_voice') {
+        const hasClientHdr = String(req.headers['x-koda-client'] || '').trim() === 'koda-native-v5';
+        if (!tgId && !hasClientHdr) {
+          return res.status(403).json({ ok: false, error: 'Forbidden' });
+        }
+        const voiceUrl = sanitizeSafeUrl(preBody.payload?.voice_url || '', 600);
+        if (!voiceUrl) {
+          return res.status(400).json({ ok: false, error: 'Некорректная ссылка на голосовое' });
+        }
+        const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+        const openaiKey = String(process.env.OPENAI_API_KEY || '').trim();
+        if (!groqKey && !openaiKey) {
+          return res.status(200).json({ ok: false, error: 'Настройте GROQ_API_KEY или используйте iPhone для офлайн-распознавания речи' });
+        }
+        try {
+          const audioResp = await fetch(voiceUrl);
+          if (!audioResp.ok) throw new Error('download_failed');
+          const ab = await audioResp.arrayBuffer();
+          const form = new FormData();
+          form.append('file', new Blob([ab], { type: 'audio/mp4' }), 'voice.m4a');
+          form.append('model', groqKey ? 'whisper-large-v3-turbo' : 'whisper-1');
+          form.append('language', 'ru');
+          const endpoint = groqKey
+            ? 'https://api.groq.com/openai/v1/audio/transcriptions'
+            : 'https://api.openai.com/v1/audio/transcriptions';
+          const sttResp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${groqKey || openaiKey}` },
+            body: form
+          });
+          const sttData = await sttResp.json();
+          const text = String(sttData?.text || '').trim().slice(0, 800);
+          if (!text) return res.status(200).json({ ok: false, error: 'Речь не распознана' });
+          return res.status(200).json({ ok: true, text });
+        } catch {
+          return res.status(200).json({ ok: false, error: 'Не удалось распознать голосовое сообщение' });
+        }
+      }
+
       if (preBody.action === 'translate_lyrics') {
         const hasClientHdr = String(req.headers['x-koda-client'] || '').trim() === 'koda-native-v5';
         if (!tgId && !hasClientHdr) {
@@ -1967,14 +2085,29 @@ export default async function handler(req, res) {
       }
 
       if (action === 'chat_upload_media') {
-        const kind = payload?.kind === 'voice' ? 'voice' : 'photo';
+        const rawKind = String(payload?.kind || 'photo').trim().toLowerCase();
+        const kind = ['voice', 'photo', 'sticker', 'gif'].includes(rawKind) ? rawKind : 'photo';
         const b64 = String(payload?.base64 || '').trim().replace(/^data:[^;]+;base64,/i, '');
-        if (b64.length < 200 || b64.length > 2400000) {
-          return res.status(400).json({ ok: false, error: 'Файл слишком большой или повреждён (макс. ~1.6 МБ)' });
+        if (b64.length < 120 || b64.length > 4200000) {
+          return res.status(400).json({ ok: false, error: 'Файл слишком большой или повреждён (макс. ~3 МБ)' });
         }
         const buf = Buffer.from(b64, 'base64');
-        const ext = kind === 'voice' ? 'm4a' : 'jpg';
-        const contentType = kind === 'voice' ? 'audio/mp4' : 'image/jpeg';
+        const rawExt = String(payload?.ext || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+        let ext = 'jpg';
+        let contentType = 'image/jpeg';
+        if (kind === 'voice') {
+          ext = 'm4a';
+          contentType = 'audio/mp4';
+        } else if (kind === 'gif' || rawExt === 'gif' || (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46)) {
+          ext = 'gif';
+          contentType = 'image/gif';
+        } else if (rawExt === 'webp' || (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45)) {
+          ext = 'webp';
+          contentType = 'image/webp';
+        } else if (rawExt === 'png' || (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47)) {
+          ext = 'png';
+          contentType = 'image/png';
+        }
         try {
           const bucket = await ensureAudioBucket(supabase);
           const rand = crypto.randomBytes(4).toString('hex');
@@ -1985,25 +2118,67 @@ export default async function handler(req, res) {
           if (!upErr) {
             const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
             const publicUrl = `${supabaseUrl}/storage/v1/object/public/${bucket}/${storagePath}`;
-            return res.status(200).json({ ok: true, url: publicUrl });
+            return res.status(200).json({ ok: true, url: publicUrl, ext });
           }
         } catch (e) {
           console.error('[koda_library] chat_upload_media warning:', e?.message || e);
         }
-        if (kind === 'photo' && b64.length <= 320000) {
-          return res.status(200).json({ ok: true, url: `data:image/jpeg;base64,${b64}` });
+        if (kind !== 'voice' && b64.length <= 550000) {
+          return res.status(200).json({ ok: true, url: `data:${contentType};base64,${b64}`, ext });
         }
         return res.status(500).json({ ok: false, error: 'Не удалось загрузить медиафайл' });
+      }
+
+      if (action === 'stickers_list') {
+        const { data: uRow } = await supabase.from('koda_users').select('taste_profile').eq('tg_id', tgId).maybeSingle();
+        const stickers = Array.isArray(uRow?.taste_profile?.custom_stickers) ? uRow.taste_profile.custom_stickers : [];
+        return res.status(200).json({ ok: true, stickers });
+      }
+
+      if (action === 'stickers_add') {
+        const url = sanitizeMediaOrImageUrl(payload?.url || '', 550000);
+        if (!url) return res.status(400).json({ ok: false, error: 'Некорректная ссылка на стикер' });
+        const { data: uRow } = await supabase.from('koda_users').select('taste_profile').eq('tg_id', tgId).maybeSingle();
+        const tp = uRow?.taste_profile || {};
+        const prev = Array.isArray(tp.custom_stickers) ? tp.custom_stickers : [];
+        const isAnimated = payload?.is_animated === true || /\.gif(\?|$)/i.test(url) || /\.webp(\?|$)/i.test(url) || url.startsWith('data:image/gif');
+        const item = {
+          id: `stk_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+          url,
+          is_animated: isAnimated,
+          created_at: Date.now()
+        };
+        const next = [item, ...prev.filter(x => x && x.url !== url)].slice(0, 48);
+        await supabase.from('koda_users').update({
+          taste_profile: { ...tp, custom_stickers: next },
+          updated_at: new Date().toISOString()
+        }).eq('tg_id', tgId);
+        return res.status(200).json({ ok: true, stickers: next });
+      }
+
+      if (action === 'stickers_delete') {
+        const delId = String(payload?.id || '').trim();
+        const { data: uRow } = await supabase.from('koda_users').select('taste_profile').eq('tg_id', tgId).maybeSingle();
+        const tp = uRow?.taste_profile || {};
+        const prev = Array.isArray(tp.custom_stickers) ? tp.custom_stickers : [];
+        const next = prev.filter(x => x && x.id !== delId);
+        await supabase.from('koda_users').update({
+          taste_profile: { ...tp, custom_stickers: next },
+          updated_at: new Date().toISOString()
+        }).eq('tg_id', tgId);
+        return res.status(200).json({ ok: true, stickers: next });
       }
 
       if (action === 'community_chat_send') {
         const text = String(payload?.text || '').trim().slice(0, 500);
         const track = payload?.track ? compactTrackForMirror(payload.track) : null;
-        const stickerId = String(payload?.sticker_id || '').trim().replace(/[^a-z0-9_]/gi, '').slice(0, 32);
-        const imageUrl = sanitizeMediaOrImageUrl(payload?.image_url || '', 340000);
+        const stickerUrl = sanitizeMediaOrImageUrl(payload?.sticker_url || '', 550000);
+        const gifUrl = sanitizeSafeUrl(payload?.gif_url || '', 600);
+        const imageUrl = sanitizeMediaOrImageUrl(payload?.image_url || '', 550000);
         const voiceUrl = sanitizeSafeUrl(payload?.voice_url || '', 600);
         const voiceDuration = Math.max(0, Math.min(180, Math.round(Number(payload?.voice_duration || 0))));
-        if (!text && !track && !stickerId && !imageUrl && !voiceUrl) {
+        const voiceTranscript = String(payload?.voice_transcript || '').trim().slice(0, 600);
+        if (!text && !track && !stickerUrl && !gifUrl && !imageUrl && !voiceUrl) {
           return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
         }
         const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
@@ -2018,15 +2193,51 @@ export default async function handler(req, res) {
           is_admin: isAdmin,
           text,
           track,
-          sticker_id: stickerId,
+          sticker_url: stickerUrl,
+          gif_url: gifUrl,
           image_url: imageUrl,
           voice_url: voiceUrl,
           voice_duration: voiceDuration,
+          voice_transcript: voiceTranscript,
+          reactions: {},
           reply_to_sender: String(payload?.reply_to_sender || '').trim().slice(0, 48),
           reply_to_text: String(payload?.reply_to_text || '').trim().slice(0, 120),
           created_at: Date.now()
         };
         const nextChat = [...prevChat, msg].slice(-80);
+        await saveSystemRow(supabase, null, { community_chat: nextChat });
+        return res.status(200).json({ ok: true, messages: nextChat });
+      }
+
+      if (action === 'community_chat_react') {
+        const msgId = String(payload?.id || '').trim();
+        const rx = String(payload?.reaction || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+        if (!msgId || !rx) return res.status(400).json({ ok: false, error: 'Некорректная реакция' });
+        const sys = await getSystemRow(supabase);
+        const prevChat = Array.isArray(sys.tp?.community_chat) ? sys.tp.community_chat : [];
+        const nextChat = prevChat.map(m => {
+          if (!m || m.id !== msgId) return m;
+          const curRx = (m.reactions && typeof m.reactions === 'object') ? { ...m.reactions } : {};
+          const list = Array.isArray(curRx[rx]) ? curRx[rx].map(Number) : [];
+          if (list.includes(tgId)) {
+            const filtered = list.filter(id => id !== tgId);
+            if (filtered.length) curRx[rx] = filtered; else delete curRx[rx];
+          } else {
+            curRx[rx] = [...list, tgId].slice(0, 50);
+          }
+          return { ...m, reactions: curRx };
+        });
+        await saveSystemRow(supabase, null, { community_chat: nextChat });
+        return res.status(200).json({ ok: true, messages: nextChat });
+      }
+
+      if (action === 'community_chat_save_transcript') {
+        const msgId = String(payload?.id || '').trim();
+        const transcript = String(payload?.transcript || '').trim().slice(0, 600);
+        if (!msgId || !transcript) return res.status(400).json({ ok: false, error: 'Пустая расшифровка' });
+        const sys = await getSystemRow(supabase);
+        const prevChat = Array.isArray(sys.tp?.community_chat) ? sys.tp.community_chat : [];
+        const nextChat = prevChat.map(m => (m && m.id === msgId ? { ...m, voice_transcript: transcript } : m));
         await saveSystemRow(supabase, null, { community_chat: nextChat });
         return res.status(200).json({ ok: true, messages: nextChat });
       }
@@ -2076,10 +2287,11 @@ export default async function handler(req, res) {
               peer_avatar: u.avatar_url || '',
               last_text: String(
                 last?.text ||
-                (last?.sticker_id ? 'Стикер KODA' :
-                  (last?.voice_url ? `Голосовое (${last?.voice_duration || 0}с)` :
-                    (last?.image_url ? 'Фотография' :
-                      (last?.track ? `Трек: ${last.track.artist} — ${last.track.title}` : ''))))
+                (last?.sticker_url || last?.sticker_id ? 'Стикер' :
+                  (last?.gif_url ? 'GIF' :
+                    (last?.voice_url ? `Голосовое (${last?.voice_duration || 0}с)` :
+                      (last?.image_url ? 'Фотография' :
+                        (last?.track ? `Трек: ${last.track.artist} — ${last.track.title}` : '')))))
               ).slice(0, 120),
               last_sender_tg_id: Number(last?.sender_tg_id || 0),
               updated_at: Number(last?.created_at || 0)
@@ -2120,13 +2332,34 @@ export default async function handler(req, res) {
         const rawAccent = String(payload?.accent_hex || '#C5FB06').trim();
         const accentHex = /^#[0-9a-fA-F]{6}$/.test(rawAccent) ? rawAccent : '#C5FB06';
         const wp = String(payload?.wallpaper || 'dots').trim();
-        const wallpaper = ['dots', 'aura', 'matrix', 'oled', 'photo'].includes(wp) ? wp : 'dots';
-        const bgUrl = sanitizeMediaOrImageUrl(payload?.bg_image_url || '', 340000);
+        const wallpaper = ['dots', 'aura', 'matrix', 'waves', 'oled', 'photo'].includes(wp) ? wp : 'dots';
+        const bgUrl = sanitizeMediaOrImageUrl(payload?.bg_image_url || '', 550000);
+        const bgDim = Math.max(0.15, Math.min(0.85, Number(payload?.bg_dim ?? 0.58)));
+        const bgBlur = Math.max(0, Math.min(20, Number(payload?.bg_blur ?? 0)));
+        const rawBubbleHex = String(payload?.my_bubble_hex || '').trim();
+        const myBubbleHex = /^#[0-9a-fA-F]{6}$/.test(rawBubbleHex) ? rawBubbleHex : '';
+        const bs = String(payload?.bubble_style || 'glass').trim();
+        const bubbleStyle = ['glass', 'gradient', 'solid', 'outline', 'dark'].includes(bs) ? bs : 'glass';
+        const bubbleRadius = Math.max(6, Math.min(26, Math.round(Number(payload?.bubble_radius ?? 20))));
+        const bubbleOpacity = Math.max(0.35, Math.min(1.0, Number(payload?.bubble_opacity ?? 0.94)));
+        const bubbleTail = payload?.bubble_tail !== false;
+        const isStyle = String(payload?.input_style || 'capsule').trim();
+        const inputStyle = ['capsule', 'tinted', 'outline'].includes(isStyle) ? isStyle : 'capsule';
+        const fontSize = Math.max(13, Math.min(17, Number(payload?.font_size ?? 14.5)));
         const { data: uRow } = await supabase.from('koda_users').select('display_name').eq('tg_id', tgId).maybeSingle();
         const themeObj = {
           accent_hex: accentHex,
+          my_bubble_hex: myBubbleHex,
           wallpaper,
           bg_image_url: bgUrl,
+          bg_dim: bgDim,
+          bg_blur: bgBlur,
+          bubble_style: bubbleStyle,
+          bubble_radius: bubbleRadius,
+          bubble_opacity: bubbleOpacity,
+          bubble_tail: bubbleTail,
+          input_style: inputStyle,
+          font_size: fontSize,
           updated_by_name: String(uRow?.display_name || tgUser.first_name || 'Друг').slice(0, 48),
           updated_at: Date.now()
         };
@@ -2142,11 +2375,13 @@ export default async function handler(req, res) {
         }
         const text = String(payload?.text || '').trim().slice(0, 600);
         const track = payload?.track ? compactTrackForMirror(payload.track) : null;
-        const stickerId = String(payload?.sticker_id || '').trim().replace(/[^a-z0-9_]/gi, '').slice(0, 32);
-        const imageUrl = sanitizeMediaOrImageUrl(payload?.image_url || '', 340000);
+        const stickerUrl = sanitizeMediaOrImageUrl(payload?.sticker_url || '', 550000);
+        const gifUrl = sanitizeSafeUrl(payload?.gif_url || '', 600);
+        const imageUrl = sanitizeMediaOrImageUrl(payload?.image_url || '', 550000);
         const voiceUrl = sanitizeSafeUrl(payload?.voice_url || '', 600);
         const voiceDuration = Math.max(0, Math.min(180, Math.round(Number(payload?.voice_duration || 0))));
-        if (!text && !track && !stickerId && !imageUrl && !voiceUrl) {
+        const voiceTranscript = String(payload?.voice_transcript || '').trim().slice(0, 600);
+        if (!text && !track && !stickerUrl && !gifUrl && !imageUrl && !voiceUrl) {
           return res.status(400).json({ ok: false, error: 'Пустое сообщение' });
         }
         const { data: uRow } = await supabase.from('koda_users').select('display_name, avatar_url').eq('tg_id', tgId).maybeSingle();
@@ -2162,10 +2397,13 @@ export default async function handler(req, res) {
           avatar_url: String(uRow?.avatar_url || tgUser.photo_url || '').slice(0, 400),
           text,
           track,
-          sticker_id: stickerId,
+          sticker_url: stickerUrl,
+          gif_url: gifUrl,
           image_url: imageUrl,
           voice_url: voiceUrl,
           voice_duration: voiceDuration,
+          voice_transcript: voiceTranscript,
+          reactions: {},
           reply_to_sender: String(payload?.reply_to_sender || '').trim().slice(0, 48),
           reply_to_text: String(payload?.reply_to_text || '').trim().slice(0, 120),
           created_at: Date.now()
@@ -2180,6 +2418,49 @@ export default async function handler(req, res) {
           });
           for (const oldK of tKeys.slice(180)) delete allThreads[oldK];
         }
+        await saveSystemRow(supabase, null, { dm_threads: allThreads });
+        return res.status(200).json({ ok: true, messages: allThreads[key] });
+      }
+
+      if (action === 'dm_react') {
+        const friendId = Number(payload?.friend_tg_id || 0);
+        const msgId = String(payload?.id || '').trim();
+        const rx = String(payload?.reaction || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+        if (!Number.isFinite(friendId) || friendId <= 0 || !msgId || !rx) {
+          return res.status(400).json({ ok: false, error: 'Некорректная реакция' });
+        }
+        const sys = await getSystemRow(supabase);
+        const allThreads = (sys.tp?.dm_threads && typeof sys.tp.dm_threads === 'object') ? { ...sys.tp.dm_threads } : {};
+        const key = dmThreadKey(tgId, friendId);
+        const prev = Array.isArray(allThreads[key]) ? allThreads[key] : [];
+        allThreads[key] = prev.map(m => {
+          if (!m || m.id !== msgId) return m;
+          const curRx = (m.reactions && typeof m.reactions === 'object') ? { ...m.reactions } : {};
+          const list = Array.isArray(curRx[rx]) ? curRx[rx].map(Number) : [];
+          if (list.includes(tgId)) {
+            const filtered = list.filter(id => id !== tgId);
+            if (filtered.length) curRx[rx] = filtered; else delete curRx[rx];
+          } else {
+            curRx[rx] = [...list, tgId].slice(0, 20);
+          }
+          return { ...m, reactions: curRx };
+        });
+        await saveSystemRow(supabase, null, { dm_threads: allThreads });
+        return res.status(200).json({ ok: true, messages: allThreads[key] });
+      }
+
+      if (action === 'dm_save_transcript') {
+        const friendId = Number(payload?.friend_tg_id || 0);
+        const msgId = String(payload?.id || '').trim();
+        const transcript = String(payload?.transcript || '').trim().slice(0, 600);
+        if (!Number.isFinite(friendId) || friendId <= 0 || !msgId || !transcript) {
+          return res.status(400).json({ ok: false, error: 'Пустая расшифровка' });
+        }
+        const sys = await getSystemRow(supabase);
+        const allThreads = (sys.tp?.dm_threads && typeof sys.tp.dm_threads === 'object') ? { ...sys.tp.dm_threads } : {};
+        const key = dmThreadKey(tgId, friendId);
+        const prev = Array.isArray(allThreads[key]) ? allThreads[key] : [];
+        allThreads[key] = prev.map(m => (m && m.id === msgId ? { ...m, voice_transcript: transcript } : m));
         await saveSystemRow(supabase, null, { dm_threads: allThreads });
         return res.status(200).json({ ok: true, messages: allThreads[key] });
       }

@@ -312,7 +312,7 @@ class KodaStore extends ChangeNotifier {
       _loadingTrack ||
       (currentTrack != null && (DateTime.now().millisecondsSinceEpoch - _lastActiveAudioMs) < 900000);
   bool get shuffle => _shuffle;
-  static const String appVersion = '6.5.0';
+  static const String appVersion = '6.6.0';
   static const MethodChannel _systemChannel = MethodChannel('com.koda.player/system');
   KodaRepeatMode get repeatMode => _repeatMode;
   double get volume => audio.volume;
@@ -3761,9 +3761,7 @@ class KodaStore extends ChangeNotifier {
 
   Future<KodaChatTheme?> setSharedDmTheme(
     int friendTgId, {
-    String accentHex = '#C5FB06',
-    String wallpaper = 'dots',
-    String bgImageUrl = '',
+    KodaChatTheme theme = const KodaChatTheme(),
     bool reset = false,
   }) async {
     if (_sessionToken.isEmpty) return null;
@@ -3771,9 +3769,7 @@ class KodaStore extends ChangeNotifier {
     return api.setSharedDmTheme(
       _sessionToken,
       friendTgId,
-      accentHex: accentHex,
-      wallpaper: wallpaper,
-      bgImageUrl: bgImageUrl,
+      theme: theme,
       reset: reset,
     );
   }
@@ -3813,15 +3809,61 @@ class KodaStore extends ChangeNotifier {
     showToast('Цитата убрана из профиля');
   }
 
-  Future<({String? url, String? error})> uploadChatMedia({required String kind, required String base64Data}) =>
+  Future<({String? url, String? error})> uploadChatMedia({
+    required String kind,
+    required String base64Data,
+    String ext = '',
+  }) =>
       _sessionToken.isEmpty
           ? Future.value((url: null, error: 'Войдите в KODA ID'))
-          : api.uploadChatMedia(_sessionToken, kind: kind, base64Data: base64Data);
+          : api.uploadChatMedia(_sessionToken, kind: kind, base64Data: base64Data, ext: ext);
+
+  Future<List<KodaGifItem>> searchChatMedia({String query = '', bool stickers = false}) =>
+      api.searchChatMedia(query: query, stickers: stickers, sessionToken: _sessionToken.isEmpty ? null : _sessionToken);
+
+  Future<List<KodaCustomSticker>> fetchCustomStickers() =>
+      _sessionToken.isEmpty ? Future.value(const []) : api.fetchCustomStickers(_sessionToken);
+
+  Future<List<KodaCustomSticker>?> addCustomSticker(String url, {bool isAnimated = false}) =>
+      _sessionToken.isEmpty ? Future.value(null) : api.addCustomSticker(_sessionToken, url, isAnimated: isAnimated);
+
+  Future<List<KodaCustomSticker>?> deleteCustomSticker(String id) =>
+      _sessionToken.isEmpty ? Future.value(null) : api.deleteCustomSticker(_sessionToken, id);
+
+  /// Telegram-style Voice-to-Text: tries native iOS SFSpeechRecognizer first, falls back to server Whisper,
+  /// and saves the transcript onto the message so both users see it permanently!
+  Future<({String? text, String? error})> transcribeVoiceMessage(
+    String voiceUrl, {
+    int? friendTgId,
+    String? msgId,
+    bool isCommunity = false,
+  }) async {
+    String? text;
+    String? err;
+    final native = await KodaSecureStorage.transcribeVoiceUrl(voiceUrl);
+    if (!native.unsupported) {
+      text = native.text;
+      err = native.error;
+    } else {
+      final remote = await api.transcribeVoiceRemote(voiceUrl, sessionToken: _sessionToken.isEmpty ? null : _sessionToken);
+      text = remote.text;
+      err = remote.error;
+    }
+    if (text != null && text.isNotEmpty && _sessionToken.isNotEmpty && msgId != null && msgId.isNotEmpty) {
+      if (isCommunity) {
+        unawaited(api.saveCommunityTranscript(_sessionToken, msgId, text));
+      } else if (friendTgId != null && friendTgId > 0) {
+        unawaited(api.saveDmTranscript(_sessionToken, friendTgId, msgId, text));
+      }
+    }
+    return (text: text, error: err);
+  }
 
   Future<List<KodaChatMessage>?> sendCommunityChat({
     required String text,
     KodaTrack? track,
-    String stickerId = '',
+    String stickerUrl = '',
+    String gifUrl = '',
     String imageUrl = '',
     String voiceUrl = '',
     int voiceDuration = 0,
@@ -3832,13 +3874,16 @@ class KodaStore extends ChangeNotifier {
         _sessionToken,
         text: text,
         track: track,
-        stickerId: stickerId,
+        stickerUrl: stickerUrl,
+        gifUrl: gifUrl,
         imageUrl: imageUrl,
         voiceUrl: voiceUrl,
         voiceDuration: voiceDuration,
         replyToSender: replyToSender,
         replyToText: replyToText,
       );
+  Future<List<KodaChatMessage>?> toggleCommunityReaction(String msgId, String reaction) =>
+      api.toggleCommunityReaction(_sessionToken, msgId, reaction);
   Future<List<KodaChatMessage>?> deleteCommunityChat(String id) => api.deleteCommunityChat(_sessionToken, id);
   Future<List<KodaDmThread>> fetchDmThreads() => _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmThreads(_sessionToken);
   Future<({List<KodaChatMessage> messages, KodaChatTheme? sharedTheme})> fetchDmBundle(int friendTgId) =>
@@ -3847,11 +3892,14 @@ class KodaStore extends ChangeNotifier {
           : api.fetchDmBundle(_sessionToken, friendTgId);
   Future<List<KodaChatMessage>> fetchDmMessages(int friendTgId) =>
       _sessionToken.isEmpty ? Future.value(const []) : api.fetchDmMessages(_sessionToken, friendTgId);
+  Future<List<KodaChatMessage>?> toggleDmReaction(int friendTgId, String msgId, String reaction) =>
+      api.toggleDmReaction(_sessionToken, friendTgId, msgId, reaction);
   Future<List<KodaChatMessage>?> sendDmMessage(
     int friendTgId, {
     required String text,
     KodaTrack? track,
-    String stickerId = '',
+    String stickerUrl = '',
+    String gifUrl = '',
     String imageUrl = '',
     String voiceUrl = '',
     int voiceDuration = 0,
@@ -3863,7 +3911,8 @@ class KodaStore extends ChangeNotifier {
         friendTgId,
         text: text,
         track: track,
-        stickerId: stickerId,
+        stickerUrl: stickerUrl,
+        gifUrl: gifUrl,
         imageUrl: imageUrl,
         voiceUrl: voiceUrl,
         voiceDuration: voiceDuration,
@@ -3887,7 +3936,7 @@ class KodaStore extends ChangeNotifier {
 
   String exportBackupJson() => const JsonEncoder.withIndent('  ').convert({
         'app': 'KODA Music',
-        'version': '6.5.0',
+        'version': '6.6.0',
         'exported_at': DateTime.now().toIso8601String(),
         'likes': _likes.map((t) => t.toJson()).toList(),
         'playlists': _playlists.map((p) => p.toJson()).toList(),

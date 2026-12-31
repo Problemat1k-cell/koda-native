@@ -137,6 +137,7 @@ class KodaPill extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
         height: height,
+        alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 15),
         decoration: BoxDecoration(
           color: bg,

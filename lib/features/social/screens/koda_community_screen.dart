@@ -13,7 +13,8 @@ import '../../../data/services/koda_secure_storage.dart';
 import '../../../state/koda_store.dart';
 import '../widgets/koda_jam_sheet.dart';
 import '../widgets/koda_photo_viewer.dart';
-import '../widgets/koda_stickers.dart';
+import '../widgets/koda_media_picker_panel.dart';
+import '../widgets/koda_reactions.dart';
 import '../widgets/koda_track_picker_sheet.dart';
 import '../widgets/koda_voice_bubble.dart';
 import 'koda_dm_chat_screen.dart';
@@ -47,6 +48,9 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
   bool _loadingFeed = true;
   bool _showStickers = false;
   bool _recordingVoice = false;
+  bool _voiceLocked = false;
+  bool _voiceCancelArm = false;
+  double _voiceDragDx = 0.0;
   int _recordingSec = 0;
   List<KodaJamRoom> _publicJams = const [];
   List<KodaNewsPost> _news = const [];
@@ -111,17 +115,53 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
 
   String _generalSummary(KodaChatMessage m) {
     if (m.text.isNotEmpty) return m.text;
-    if (m.stickerId.isNotEmpty) return 'Стикер KODA';
+    if (m.stickerUrl.isNotEmpty) return 'Стикер';
+    if (m.gifUrl.isNotEmpty) return 'GIF';
     if (m.voiceUrl.isNotEmpty) return 'Голосовое';
     if (m.imageUrl.isNotEmpty) return 'Фотография';
     if (m.track != null) return '${m.track!.primaryArtist} — ${m.track!.title}';
     return 'Сообщение';
   }
 
+  void _toggleGeneralReaction(KodaChatMessage msg, String rxKey) {
+    if (msg.isPending) return;
+    final myId = widget.store.profile?.id ?? 0;
+    if (myId <= 0) return;
+    widget.store.hapticSelection();
+    _pollEpoch++;
+    setState(() {
+      _generalMessages = _generalMessages.map((m) {
+        if (m.id != msg.id) return m;
+        final nextRx = {for (final e in m.reactions.entries) e.key: List<int>.of(e.value)};
+        final list = nextRx[rxKey] ?? <int>[];
+        if (list.contains(myId)) {
+          list.remove(myId);
+          if (list.isEmpty) {
+            nextRx.remove(rxKey);
+          } else {
+            nextRx[rxKey] = list;
+          }
+        } else {
+          list.add(myId);
+          nextRx[rxKey] = list;
+        }
+        return m.copyWith(reactions: nextRx);
+      }).toList();
+    });
+    unawaited(widget.store.toggleCommunityReaction(msg.id, rxKey).then((updated) {
+      if (updated != null && mounted) {
+        _pollEpoch++;
+        final pending = _generalMessages.where((m) => m.isPending).toList();
+        setState(() => _generalMessages = [...updated, ...pending]);
+      }
+    }));
+  }
+
   void _sendGeneralOptimistic({
     String text = '',
     KodaTrack? track,
-    String stickerId = '',
+    String stickerUrl = '',
+    String gifUrl = '',
     String optimisticImage = '',
     String? uploadPhotoBase64,
     String? uploadVoiceBase64,
@@ -145,7 +185,8 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
       isAdmin: widget.store.isAdmin,
       text: text,
       track: track,
-      stickerId: stickerId,
+      stickerUrl: stickerUrl,
+      gifUrl: gifUrl,
       imageUrl: optimisticImage,
       voiceUrl: uploadVoiceBase64 != null ? 'pending_voice' : '',
       voiceDuration: voiceDuration,
@@ -172,7 +213,8 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
       tempId: tempId,
       text: text,
       track: track,
-      stickerId: stickerId,
+      stickerUrl: stickerUrl,
+      gifUrl: gifUrl,
       uploadPhotoBase64: uploadPhotoBase64,
       uploadVoiceBase64: uploadVoiceBase64,
       voiceDuration: voiceDuration,
@@ -185,7 +227,8 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
     required String tempId,
     required String text,
     KodaTrack? track,
-    required String stickerId,
+    required String stickerUrl,
+    required String gifUrl,
     String? uploadPhotoBase64,
     String? uploadVoiceBase64,
     required int voiceDuration,
@@ -195,7 +238,7 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
     String imgUrl = '';
     String vUrl = '';
     if (uploadPhotoBase64 != null && uploadPhotoBase64.isNotEmpty) {
-      final up = await widget.store.uploadChatMedia(kind: 'photo', base64Data: uploadPhotoBase64);
+      final up = await widget.store.uploadChatMedia(kind: 'photo', base64Data: uploadPhotoBase64, ext: 'jpg');
       if (up.url == null) {
         if (mounted) {
           setState(() => _generalMessages = _generalMessages.where((m) => m.id != tempId).toList());
@@ -206,7 +249,7 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
       imgUrl = up.url!;
     }
     if (uploadVoiceBase64 != null && uploadVoiceBase64.isNotEmpty) {
-      final up = await widget.store.uploadChatMedia(kind: 'voice', base64Data: uploadVoiceBase64);
+      final up = await widget.store.uploadChatMedia(kind: 'voice', base64Data: uploadVoiceBase64, ext: 'm4a');
       if (up.url == null) {
         if (mounted) {
           setState(() => _generalMessages = _generalMessages.where((m) => m.id != tempId).toList());
@@ -219,7 +262,8 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
     final updated = await widget.store.sendCommunityChat(
       text: text,
       track: track,
-      stickerId: stickerId,
+      stickerUrl: stickerUrl,
+      gifUrl: gifUrl,
       imageUrl: imgUrl,
       voiceUrl: vUrl,
       voiceDuration: voiceDuration,
@@ -271,14 +315,41 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
       widget.store.showToast(res.error ?? 'Нет доступа к микрофону');
       return;
     }
+    widget.store.hapticMedium();
     setState(() {
       _recordingVoice = true;
+      _voiceLocked = false;
+      _voiceCancelArm = false;
+      _voiceDragDx = 0.0;
       _recordingSec = 0;
       _showStickers = false;
     });
     _voiceTimer?.cancel();
     _voiceTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _recordingSec++);
+      if (!mounted) return;
+      setState(() => _recordingSec++);
+      if (_recordingSec >= 120) unawaited(_stopGeneralVoice(discard: false));
+    });
+  }
+
+  void _updateGeneralVoiceDrag(LongPressMoveUpdateDetails details) {
+    if (!_recordingVoice || _voiceLocked) return;
+    final dx = details.localOffsetFromOrigin.dx;
+    final dy = details.localOffsetFromOrigin.dy;
+    if (dy < -55) {
+      widget.store.hapticMedium();
+      setState(() {
+        _voiceLocked = true;
+        _voiceCancelArm = false;
+        _voiceDragDx = 0.0;
+      });
+      return;
+    }
+    final cancelArm = dx < -85;
+    if (cancelArm != _voiceCancelArm) widget.store.hapticLight();
+    setState(() {
+      _voiceDragDx = dx.clamp(-110.0, 0.0).toDouble();
+      _voiceCancelArm = cancelArm;
     });
   }
 
@@ -286,10 +357,23 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
     if (!_recordingVoice) return;
     _voiceTimer?.cancel();
     _voiceTimer = null;
-    setState(() => _recordingVoice = false);
+    final secs = _recordingSec;
+    setState(() {
+      _recordingVoice = false;
+      _voiceLocked = false;
+      _voiceCancelArm = false;
+      _voiceDragDx = 0.0;
+    });
     final res = await KodaSecureStorage.stopVoiceRecord(discard: discard);
-    if (!mounted || discard || res.cancelled || res.audioBase64 == null) return;
-    _sendGeneralOptimistic(uploadVoiceBase64: res.audioBase64, voiceDuration: res.durationSec > 0 ? res.durationSec : 1);
+    if (!mounted || discard || res.cancelled) {
+      if (discard) widget.store.showToast('Запись отменена');
+      return;
+    }
+    if (res.audioBase64 == null) {
+      widget.store.showToast(res.error ?? 'Не удалось записать голосовое');
+      return;
+    }
+    _sendGeneralOptimistic(uploadVoiceBase64: res.audioBase64, voiceDuration: res.durationSec > 0 ? res.durationSec : (secs > 0 ? secs : 1));
   }
 
   Future<void> _deleteGeneralMessage(String id) async {
@@ -303,6 +387,8 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
   void _showGeneralMsgMenu(KodaChatMessage m, bool canDelete) {
     if (m.isPending) return;
     final p = KodaPalette.of(context);
+    final myId = widget.store.profile?.id ?? 0;
+    final myKeys = m.reactions.entries.where((e) => e.value.contains(myId)).map((e) => e.key).toSet();
     widget.store.hapticLight();
     showModalBottomSheet<void>(
       context: context,
@@ -318,6 +404,14 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(width: 36, height: 4, margin: const EdgeInsets.only(bottom: 12), decoration: BoxDecoration(color: p.borderHi, borderRadius: BorderRadius.circular(999))),
+            KodaReactionBar(
+              activeKeys: myKeys,
+              onSelect: (rxKey) {
+                Navigator.of(ctx).pop();
+                _toggleGeneralReaction(m, rxKey);
+              },
+            ),
+            const SizedBox(height: 8),
             ListTile(
               leading: KodaVectorIcon(KodaIcon.chat, size: 18, color: p.lime),
               title: Text('Ответить', style: KodaType.title(p.text, size: 15)),
@@ -440,7 +534,7 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                         limeActive: true,
                         onTap: () async {
                           final chosen = await showKodaTrackPickerSheet(ctx, widget.store);
-                          if (chosen != null) setSheet(() => pickedTrack = chosen);
+                          if (chosen != null && ctx.mounted) setSheet(() => pickedTrack = chosen);
                         },
                       ),
                     ),
@@ -859,6 +953,7 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
                       child: GestureDetector(
                         onLongPress: () => _showGeneralMsgMenu(m, canDelete),
+                        onDoubleTap: () => _toggleGeneralReaction(m, 'heart'),
                         child: Container(
                           constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
                           margin: const EdgeInsets.only(bottom: 9),
@@ -913,9 +1008,20 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                                   child: Text('${m.replyToSender}: ${m.replyToText}', maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text2, size: 11.5)),
                                 ),
                               ],
-                              if (m.stickerId.isNotEmpty) ...[
+                              if (m.stickerUrl.isNotEmpty) ...[
                                 const SizedBox(height: 7),
-                                KodaStickerWidget(stickerId: m.stickerId, size: 112),
+                                SizedBox(
+                                  width: 132,
+                                  height: 132,
+                                  child: ClipRRect(borderRadius: BorderRadius.circular(14), child: KodaSmartImage(source: m.stickerUrl, fit: BoxFit.contain)),
+                                ),
+                              ],
+                              if (m.gifUrl.isNotEmpty) ...[
+                                const SizedBox(height: 7),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(13),
+                                  child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 200, minWidth: 160), child: KodaSmartImage(source: m.gifUrl, fit: BoxFit.cover)),
+                                ),
                               ],
                               if (m.imageUrl.isNotEmpty) ...[
                                 const SizedBox(height: 7),
@@ -943,7 +1049,21 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                                 const SizedBox(height: 7),
                                 m.voiceUrl == 'pending_voice'
                                     ? Text('Отправка голосового...', style: KodaType.caption(p.text2, size: 12))
-                                    : KodaVoiceBubble(store: store, voiceUrl: m.voiceUrl, durationSec: m.voiceDuration, accent: p.lime, isMine: isMine),
+                                    : KodaVoiceBubble(
+                                        store: store,
+                                        voiceUrl: m.voiceUrl,
+                                        durationSec: m.voiceDuration,
+                                        initialTranscript: m.voiceTranscript,
+                                        accent: p.lime,
+                                        isMine: isMine,
+                                        msgId: m.id,
+                                        isCommunity: true,
+                                        onTranscriptReady: (txt) {
+                                          setState(() {
+                                            _generalMessages = _generalMessages.map((x) => x.id == m.id ? x.copyWith(voiceTranscript: txt) : x).toList();
+                                          });
+                                        },
+                                      ),
                               ],
                               if (m.text.isNotEmpty) ...[
                                 const SizedBox(height: 6),
@@ -981,6 +1101,12 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                                   ),
                                 ),
                               ],
+                              KodaMessageReactionsRow(
+                                reactions: m.reactions,
+                                myTgId: myId,
+                                onToggle: (k) => _toggleGeneralReaction(m, k),
+                                alignRight: isMine,
+                              ),
                             ],
                           ),
                         ),
@@ -1038,16 +1164,17 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
           ),
         Padding(
           padding: EdgeInsets.fromLTRB(14, 4, 14, (_showStickers ? 8 : MediaQuery.of(context).padding.bottom + 12)),
-          child: _recordingVoice
+          child: (_recordingVoice && _voiceLocked)
               ? Container(
                   padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-                  decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(999), border: Border.all(color: p.danger.withValues(alpha: 0.55))),
+                  decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(999), border: Border.all(color: p.danger.withValues(alpha: 0.60))),
                   child: Row(
                     children: [
                       Container(width: 10, height: 10, decoration: BoxDecoration(color: p.danger, shape: BoxShape.circle)),
                       const SizedBox(width: 9),
                       Text(formatDurationSec(_recordingSec), style: KodaType.monoStyle(p.text, size: 13.5, weight: FontWeight.w800)),
-                      const Spacer(),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('Запись зафиксирована', style: KodaType.caption(p.text2, size: 12))),
                       GestureDetector(
                         onTap: () => _stopGeneralVoice(discard: true),
                         child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: Text('Отмена', style: KodaType.caption(p.danger, size: 13, weight: FontWeight.w700))),
@@ -1062,93 +1189,122 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
                 )
               : Container(
                   padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
-                  decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(999), border: Border.all(color: p.borderHi, width: 0.85)),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: _recordingVoice ? (_voiceCancelArm ? p.danger : p.lime) : p.borderHi, width: _recordingVoice ? 1.2 : 0.85),
+                  ),
                   child: Row(
                     children: [
-                      KodaTapScale(
-                        scale: 0.88,
-                        onTap: () {
-                          showModalBottomSheet<void>(
-                            context: context,
-                            backgroundColor: Colors.transparent,
-                            builder: (ctx) => Container(
-                              padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.of(ctx).padding.bottom + 18),
-                              decoration: BoxDecoration(color: p.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ListTile(
-                                    leading: KodaVectorIcon(KodaIcon.palette, size: 18, color: p.lime),
-                                    title: Text('Фото из галереи', style: KodaType.title(p.text, size: 15)),
-                                    onTap: () { Navigator.of(ctx).pop(); _pickGeneralPhoto(); },
-                                  ),
-                                  ListTile(
-                                    leading: KodaVectorIcon(KodaIcon.musicNote, size: 18, color: p.lime),
-                                    title: Text('Прикрепить трек', style: KodaType.title(p.text, size: 15)),
-                                    onTap: () async {
-                                      Navigator.of(ctx).pop();
-                                      final chosen = await showKodaTrackPickerSheet(context, store);
-                                      if (chosen != null && mounted) setState(() => _attachedTrack = chosen);
-                                    },
-                                  ),
-                                ],
+                      if (_recordingVoice) ...[
+                        const SizedBox(width: 8),
+                        Container(width: 10, height: 10, decoration: BoxDecoration(color: p.danger, shape: BoxShape.circle)),
+                        const SizedBox(width: 8),
+                        Text(formatDurationSec(_recordingSec), style: KodaType.monoStyle(p.text, size: 14, weight: FontWeight.w800)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Transform.translate(
+                            offset: Offset(_voiceDragDx * 0.35, 0),
+                            child: Text(
+                              _voiceCancelArm ? 'Отпустите для отмены' : '< Влево — отмена · ↑ — замок',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: KodaType.caption(_voiceCancelArm ? p.danger : p.text2, size: 12, weight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      ] else ...[
+                        KodaTapScale(
+                          scale: 0.88,
+                          onTap: () {
+                            showModalBottomSheet<void>(
+                              context: context,
+                              backgroundColor: Colors.transparent,
+                              builder: (ctx) => Container(
+                                padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.of(ctx).padding.bottom + 18),
+                                decoration: BoxDecoration(color: p.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ListTile(
+                                      leading: KodaVectorIcon(KodaIcon.palette, size: 18, color: p.lime),
+                                      title: Text('Фото из галереи', style: KodaType.title(p.text, size: 15)),
+                                      onTap: () { Navigator.of(ctx).pop(); _pickGeneralPhoto(); },
+                                    ),
+                                    ListTile(
+                                      leading: KodaVectorIcon(KodaIcon.musicNote, size: 18, color: p.lime),
+                                      title: Text('Прикрепить трек', style: KodaType.title(p.text, size: 15)),
+                                      onTap: () async {
+                                        Navigator.of(ctx).pop();
+                                        final chosen = await showKodaTrackPickerSheet(context, store);
+                                        if (chosen != null && mounted) setState(() => _attachedTrack = chosen);
+                                      },
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(color: p.surface2, shape: BoxShape.circle),
-                          child: Center(child: KodaVectorIcon(KodaIcon.plus, size: 17.5, color: p.lime)),
+                            );
+                          },
+                          child: Container(width: 36, height: 36, decoration: BoxDecoration(color: p.surface2, shape: BoxShape.circle), child: Center(child: KodaVectorIcon(KodaIcon.plus, size: 17.5, color: p.lime))),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      KodaTapScale(
-                        scale: 0.88,
-                        onTap: () => setState(() => _showStickers = !_showStickers),
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(color: _showStickers ? p.lime.withValues(alpha: 0.22) : p.surface2, shape: BoxShape.circle),
-                          child: Center(child: KodaVectorIcon(KodaIcon.sparkles, size: 16, color: _showStickers ? p.lime : p.text2)),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _msgCtrl,
-                          keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
-                          onChanged: (_) => setState(() {}),
-                          onSubmitted: (_) => _sendGeneralMessage(),
-                          style: KodaType.body(p.text, size: 14),
-                          decoration: InputDecoration(
-                            hintText: 'Написать в общий чат...',
-                            hintStyle: KodaType.caption(p.text3, size: 13.5),
-                            border: InputBorder.none,
-                            isDense: true,
+                        const SizedBox(width: 6),
+                        KodaTapScale(
+                          scale: 0.88,
+                          onTap: () => setState(() => _showStickers = !_showStickers),
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(color: _showStickers ? p.lime.withValues(alpha: 0.22) : p.surface2, shape: BoxShape.circle),
+                            child: Center(child: KodaVectorIcon(KodaIcon.sparkles, size: 16, color: _showStickers ? p.lime : p.text2)),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      KodaTapScale(
-                        scale: 0.88,
-                        onTap: (_msgCtrl.text.trim().isNotEmpty || _attachedTrack != null || _pendingPhotoBase64 != null)
-                            ? _sendGeneralMessage
-                            : _startGeneralVoice,
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(color: p.lime, shape: BoxShape.circle),
-                          child: Center(
-                            child: KodaVectorIcon(
-                              (_msgCtrl.text.trim().isNotEmpty || _attachedTrack != null || _pendingPhotoBase64 != null) ? KodaIcon.play : KodaIcon.mic,
-                              size: 16,
-                              color: p.onLime,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _msgCtrl,
+                            keyboardAppearance: p.isLight ? Brightness.light : Brightness.dark,
+                            onChanged: (_) => setState(() {}),
+                            onSubmitted: (_) => _sendGeneralMessage(),
+                            style: KodaType.body(p.text, size: 14),
+                            decoration: InputDecoration(
+                              hintText: 'Написать в общий чат...',
+                              hintStyle: KodaType.caption(p.text3, size: 13.5),
+                              border: InputBorder.none,
+                              isDense: true,
                             ),
                           ),
                         ),
-                      ),
+                      ],
+                      const SizedBox(width: 6),
+                      if ((_msgCtrl.text.trim().isNotEmpty || _attachedTrack != null || _pendingPhotoBase64 != null) && !_recordingVoice)
+                        KodaTapScale(
+                          scale: 0.88,
+                          onTap: _sendGeneralMessage,
+                          child: Container(width: 38, height: 38, decoration: BoxDecoration(color: p.lime, shape: BoxShape.circle), child: Center(child: KodaVectorIcon(KodaIcon.play, size: 15, color: p.onLime))),
+                        )
+                      else
+                        GestureDetector(
+                          onTap: () => store.showToast('Удерживайте микрофон для записи голосового'),
+                          onLongPressStart: (_) => _startGeneralVoice(),
+                          onLongPressMoveUpdate: _updateGeneralVoiceDrag,
+                          onLongPressEnd: (_) {
+                            if (_recordingVoice && !_voiceLocked) {
+                              unawaited(_stopGeneralVoice(discard: _voiceCancelArm));
+                            }
+                          },
+                          onLongPressCancel: () {
+                            if (_recordingVoice && !_voiceLocked) {
+                              unawaited(_stopGeneralVoice(discard: true));
+                            }
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            width: _recordingVoice ? 44 : 38,
+                            height: _recordingVoice ? 44 : 38,
+                            decoration: BoxDecoration(color: _recordingVoice && _voiceCancelArm ? p.danger : p.lime, shape: BoxShape.circle),
+                            child: Center(child: KodaVectorIcon(KodaIcon.mic, size: _recordingVoice ? 19 : 16.5, color: p.onLime)),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1156,7 +1312,12 @@ class _KodaCommunityScreenState extends State<KodaCommunityScreen> {
         if (_showStickers)
           SafeArea(
             top: false,
-            child: KodaStickerPickerPanel(onSelectSticker: (sid) => _sendGeneralOptimistic(stickerId: sid), accent: p.lime),
+            child: KodaMediaPickerPanel(
+              store: store,
+              accent: p.lime,
+              onSendStickerUrl: (url) => _sendGeneralOptimistic(stickerUrl: url),
+              onSendGifUrl: (url) => _sendGeneralOptimistic(gifUrl: url),
+            ),
           ),
       ],
     );

@@ -473,9 +473,31 @@ void main() {
     expect(restoredProf.pinnedQuote!.lines.length, 2);
     expect(restoredProf.pinnedQuote!.trackTitle, 'sleep mode');
 
-    final th = KodaChatTheme.fromJson(const {'accent_hex': '#FF3D8B', 'wallpaper': 'aura', 'updated_by_name': 'Maffin'}, shared: true);
+    final th = KodaChatTheme.fromJson(
+      const {
+        'accent_hex': '#FF3D8B',
+        'my_bubble_hex': '#8B5CF6',
+        'wallpaper': 'waves',
+        'bg_dim': 0.45,
+        'bg_blur': 8.0,
+        'bubble_style': 'gradient',
+        'bubble_radius': 16.0,
+        'bubble_opacity': 0.80,
+        'bubble_tail': false,
+        'input_style': 'tinted',
+        'font_size': 15.5,
+        'updated_by_name': 'Maffin',
+      },
+      shared: true,
+    );
     expect(th.accentHex, '#FF3D8B');
-    expect(th.wallpaper, 'aura');
+    expect(th.myBubbleHex, '#8B5CF6');
+    expect(th.wallpaper, 'waves');
+    expect(th.bubbleStyle, 'gradient');
+    expect(th.bubbleRadius, 16.0);
+    expect(th.bubbleOpacity, 0.80);
+    expect(th.bubbleTail, isFalse);
+    expect(th.inputStyle, 'tinted');
     expect(th.isShared, isTrue);
 
     final msg = KodaChatMessage.fromJson(const {
@@ -483,13 +505,20 @@ void main() {
       'sender_tg_id': 42,
       'sender_name': 'Egor',
       'text': '',
-      'sticker_id': 'vibe_imba',
+      'sticker_url': 'https://example.com/stk.webp',
+      'gif_url': 'https://example.com/fun.gif',
       'image_url': 'https://example.com/p.jpg',
       'voice_url': 'https://example.com/v.m4a',
       'voice_duration': 12,
+      'voice_transcript': 'Привет, зацени трек',
+      'reactions': {'heart': [42, 77], 'fire': [42]},
     });
-    expect(msg.stickerId, 'vibe_imba');
-    expect(msg.imageUrl, 'https://example.com/p.jpg');
-    expect(msg.voiceDuration, 12);
+    expect(msg.stickerUrl, 'https://example.com/stk.webp');
+    expect(msg.gifUrl, 'https://example.com/fun.gif');
+    expect(msg.voiceTranscript, 'Привет, зацени трек');
+    expect(msg.reactions['heart']?.length, 2);
+
+    final stk = KodaCustomSticker.fromJson(const {'id': 's1', 'url': 'https://example.com/a.gif', 'is_animated': true, 'created_at': 100});
+    expect(stk.isAnimated, isTrue);
   });
 }

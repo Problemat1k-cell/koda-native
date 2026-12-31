@@ -110,6 +110,28 @@ class KodaSecureStorage {
     }
   }
 
+  /// Transcribes a voice message audio URL on-device using native iOS SFSpeechRecognizer (zero API keys).
+  static Future<({String? text, String? error, bool unsupported})> transcribeVoiceUrl(String url) async {
+    if (!isSupported || url.trim().isEmpty) {
+      return (text: null, error: null, unsupported: true);
+    }
+    try {
+      final res = await _ch.invokeMethod<dynamic>('transcribeVoice', {'url': url});
+      if (res is Map) {
+        if (res['unsupported'] == true) {
+          return (text: null, error: null, unsupported: true);
+        }
+        if (res['ok'] == true && res['text'] != null && res['text'].toString().trim().isNotEmpty) {
+          return (text: res['text'].toString().trim(), error: null, unsupported: false);
+        }
+        return (text: null, error: res['error']?.toString() ?? 'Речь не распознана', unsupported: false);
+      }
+      return (text: null, error: null, unsupported: true);
+    } catch (_) {
+      return (text: null, error: null, unsupported: true);
+    }
+  }
+
   /// Cancels an active native microphone recording immediately and restores playback session.
   static Future<void> cancelAudioRecording() async {
     if (!isSupported) return;

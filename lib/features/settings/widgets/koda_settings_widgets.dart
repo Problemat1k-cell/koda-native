@@ -174,7 +174,131 @@ class KodaSettingsGroupLabel extends StatelessWidget {
   }
 }
 
-/// Clean minimalist single-line menu row (NO clunky icon box!)
+/// Sleek tinted glass icon badge so EVERY setting row has its own unmistakable visual anchor.
+class KodaSettingsIconBadge extends StatelessWidget {
+  final KodaIcon icon;
+  final Color color;
+  final double size;
+
+  const KodaSettingsIconBadge({
+    super.key,
+    required this.icon,
+    required this.color,
+    this.size = 32,
+  });
+
+  static (KodaIcon, Color) resolveFor(String title, {KodaIcon? explicitIcon, Color? explicitColor, required Color fallbackAccent}) {
+    final t = title.toLowerCase();
+    KodaIcon ic = explicitIcon ?? KodaIcon.settings;
+    Color col = explicitColor ?? fallbackAccent;
+
+    if (explicitIcon == null || explicitColor == null) {
+      final (autoIc, autoCol) = _semanticLookup(t, fallbackAccent);
+      ic = explicitIcon ?? autoIc;
+      col = explicitColor ?? autoCol;
+    }
+    return (ic, col);
+  }
+
+  static (KodaIcon, Color) _semanticLookup(String t, Color fallbackAccent) {
+    if (t.contains('приват') || t.contains('инкогнит') || t.contains('видим') || t.contains('цензур') || t.contains('антиблюр')) {
+      return (KodaIcon.shield, const Color(0xFF38BDF8));
+    }
+    if (t.contains('вкус') || t.contains('матриц') || t.contains('dot') || t.contains('стикер') || t.contains('анимац')) {
+      return (KodaIcon.sparkles, const Color(0xFFA78BFA));
+    }
+    if (t.contains('статист') || t.contains('итог') || t.contains('чарт')) {
+      return (KodaIcon.chartBar, const Color(0xFFC5FB06));
+    }
+    if (t.contains('сообщ') || t.contains('чат') || t.contains('друз') || t.contains('jam') || t.contains('совмест')) {
+      return (KodaIcon.users, const Color(0xFFFF4D8D));
+    }
+    if (t.contains('аудио') || t.contains('звук') || t.contains('качеств') || t.contains('громк') || t.contains('нормал') || t.contains('фокус')) {
+      return (KodaIcon.headphones, const Color(0xFF10B981));
+    }
+    if (t.contains('эквалайз') || t.contains('кроссфейд') || t.contains('гаплесс') || t.contains('плавн') || t.contains('интенсив') || t.contains('прозрач')) {
+      return (KodaIcon.sliders, const Color(0xFF2DD4BF));
+    }
+    if (t.contains('кэш') || t.contains('скач') || t.contains('офлайн') || t.contains('лимит') || t.contains('импорт') || t.contains('перенос')) {
+      return (KodaIcon.download, const Color(0xFFF59E0B));
+    }
+    if (t.contains('wi-fi') || t.contains('вайфай')) {
+      return (KodaIcon.proxy, const Color(0xFF34D399));
+    }
+    if (t.contains('сеть') || t.contains('прокси') || t.contains('vless') || t.contains('шлюз') || t.contains('домен') || t.contains('soundcloud')) {
+      return (KodaIcon.proxy, const Color(0xFF0EA5E9));
+    }
+    if (t.contains('обновл') || t.contains('сброс') || t.contains('повтор') || t.contains('восстан')) {
+      return (KodaIcon.refresh, const Color(0xFF84CC16));
+    }
+    if (t.contains('вид') || t.contains('цвет') || t.contains('тем') || t.contains('акцент') || t.contains('палитр') || t.contains('обои') || t.contains('фон')) {
+      return (KodaIcon.palette, const Color(0xFFFB7185));
+    }
+    if (t.contains('главн') || t.contains('блок') || t.contains('раздел')) {
+      return (KodaIcon.home, const Color(0xFF6366F1));
+    }
+    if (t.contains('плеер') || t.contains('обложк') || t.contains('винил') || t.contains('скругл')) {
+      return (KodaIcon.vinyl, const Color(0xFFFF7A2F));
+    }
+    if (t.contains('текст') || t.contains('шрифт') || t.contains('строк') || t.contains('заголов') || t.contains('выравн') || t.contains('цитат')) {
+      return (KodaIcon.lyrics, const Color(0xFFC084FC));
+    }
+    if (t.contains('мини') || t.contains('панель') || t.contains('док') || t.contains('стекл') || t.contains('размыт')) {
+      return (KodaIcon.layers, const Color(0xFF14B8A6));
+    }
+    if (t.contains('жест') || t.contains('свайп') || t.contains('тап')) {
+      return (KodaIcon.gesture, const Color(0xFFFBBF24));
+    }
+    if (t.contains('кастом') || t.contains('фото') || t.contains('медиа')) {
+      return (KodaIcon.customize, const Color(0xFFE879F9));
+    }
+    if (t.contains('очеред') || t.contains('плейлист') || t.contains('список')) {
+      return (KodaIcon.queue, const Color(0xFF60A5FA));
+    }
+    if (t.contains('ползун') || t.contains('волн') || t.contains('перемот')) {
+      return (KodaIcon.wave, const Color(0xFFC5FB06));
+    }
+    if (t.contains('вибр') || t.contains('отклик') || t.contains('авто')) {
+      return (KodaIcon.bolt, const Color(0xFFFACC15));
+    }
+    if (t.contains('таймер') || t.contains('время') || t.contains('час') || t.contains('сон')) {
+      return (KodaIcon.clock, const Color(0xFF818CF8));
+    }
+    if (t.contains('лайк') || t.contains('любим') || t.contains('сердц')) {
+      return (KodaIcon.heartFilled, const Color(0xFFFF4D6D));
+    }
+    if (t.contains('удал') || t.contains('очист')) {
+      return (KodaIcon.trash, const Color(0xFFEF4444));
+    }
+    return (KodaIcon.settings, fallbackAccent);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = KodaPalette.of(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            color.withValues(alpha: p.isLight ? 0.22 : 0.24),
+            color.withValues(alpha: p.isLight ? 0.10 : 0.10),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(size * 0.30),
+        border: Border.all(color: color.withValues(alpha: p.isLight ? 0.36 : 0.38), width: 0.85),
+      ),
+      child: Center(
+        child: KodaVectorIcon(icon, size: size * 0.54, color: color, strokeWidth: 2.0),
+      ),
+    );
+  }
+}
+
+/// Settings menu row — ALWAYS shows a distinct colored icon badge so settings never blend together!
 class KodaSettingsMenuTile extends StatelessWidget {
   final KodaIcon? icon;
   final Color? iconColor;
@@ -200,22 +324,28 @@ class KodaSettingsMenuTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = KodaPalette.of(context);
+    final (resolvedIcon, resolvedColor) = KodaSettingsIconBadge.resolveFor(
+      title,
+      explicitIcon: icon,
+      explicitColor: iconColor,
+      fallbackAccent: p.lime,
+    );
     return KodaTapScale(
       scale: 0.985,
       onTap: onTap,
       child: Padding(
         padding: EdgeInsets.symmetric(
-          vertical: (subtitle != null && subtitle!.isNotEmpty) ? 11.5 : 13.5,
-          horizontal: 16,
+          vertical: (subtitle != null && subtitle!.isNotEmpty) ? 11.0 : 12.0,
+          horizontal: 14,
         ),
         child: Row(
           children: [
             if (leading != null) ...[
               leading!,
-              const SizedBox(width: 14),
-            ] else if (icon != null) ...[
-              KodaVectorIcon(icon!, size: 20, color: iconColor ?? p.text2),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
+            ] else ...[
+              KodaSettingsIconBadge(icon: resolvedIcon, color: resolvedColor, size: 32),
+              const SizedBox(width: 12),
             ],
             Expanded(
               child: Column(
@@ -463,6 +593,8 @@ class KodaSettingsSegmented extends StatelessWidget {
 }
 
 class KodaSettingsSwitchRow extends StatelessWidget {
+  final KodaIcon? icon;
+  final Color? iconColor;
   final String title;
   final String? subtitle;
   final bool value;
@@ -470,6 +602,8 @@ class KodaSettingsSwitchRow extends StatelessWidget {
 
   const KodaSettingsSwitchRow({
     super.key,
+    this.icon,
+    this.iconColor,
     required this.title,
     this.subtitle,
     required this.value,
@@ -479,23 +613,31 @@ class KodaSettingsSwitchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = KodaPalette.of(context);
+    final (resolvedIcon, resolvedColor) = KodaSettingsIconBadge.resolveFor(
+      title,
+      explicitIcon: icon,
+      explicitColor: iconColor,
+      fallbackAccent: p.lime,
+    );
     return Row(
       children: [
+        KodaSettingsIconBadge(icon: resolvedIcon, color: resolvedColor, size: 30),
+        const SizedBox(width: 11),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 15, weight: FontWeight.w500)),
+              Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 14.5, weight: FontWeight.w600)),
               if (subtitle != null && subtitle!.isNotEmpty) ...[
                 const SizedBox(height: 2),
-                Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text3, size: 12)),
+                Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: KodaType.caption(p.text3, size: 11.5)),
               ],
             ],
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         Transform.scale(
-          scale: 0.85,
+          scale: 0.84,
           alignment: Alignment.centerRight,
           child: CupertinoSwitch(value: value, activeTrackColor: p.lime, onChanged: onChanged),
         ),
@@ -505,6 +647,8 @@ class KodaSettingsSwitchRow extends StatelessWidget {
 }
 
 class KodaSettingsSliderRow extends StatelessWidget {
+  final KodaIcon? icon;
+  final Color? iconColor;
   final String title;
   final String valueLabel;
   final double value;
@@ -515,6 +659,8 @@ class KodaSettingsSliderRow extends StatelessWidget {
 
   const KodaSettingsSliderRow({
     super.key,
+    this.icon,
+    this.iconColor,
     required this.title,
     required this.valueLabel,
     required this.value,
@@ -527,14 +673,21 @@ class KodaSettingsSliderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = KodaPalette.of(context);
+    final (resolvedIcon, resolvedColor) = KodaSettingsIconBadge.resolveFor(
+      title,
+      explicitIcon: icon,
+      explicitColor: iconColor,
+      fallbackAccent: p.lime,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(title, style: KodaType.title(p.text, size: 14.5, weight: FontWeight.w500)),
-            Text(valueLabel, style: KodaType.monoStyle(p.lime, size: 12, weight: FontWeight.w700)),
+            KodaSettingsIconBadge(icon: resolvedIcon, color: resolvedColor, size: 26),
+            const SizedBox(width: 9),
+            Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KodaType.title(p.text, size: 14.5, weight: FontWeight.w600))),
+            Text(valueLabel, style: KodaType.monoStyle(resolvedColor, size: 12, weight: FontWeight.w700)),
           ],
         ),
         SliderTheme(
@@ -545,7 +698,7 @@ class KodaSettingsSliderRow extends StatelessWidget {
             trackHeight: 3,
           ),
           child: Slider(
-            value: value.clamp(min, max),
+            value: value.clamp(min, max).toDouble(),
             min: min,
             max: max,
             divisions: divisions,

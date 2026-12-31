@@ -2167,6 +2167,58 @@ class KodaNewsPost {
       );
 }
 
+class KodaCustomSticker {
+  final String id;
+  final String url;
+  final bool isAnimated;
+  final int createdAtMs;
+
+  const KodaCustomSticker({
+    required this.id,
+    required this.url,
+    this.isAnimated = false,
+    this.createdAtMs = 0,
+  });
+
+  factory KodaCustomSticker.fromJson(Map<String, dynamic> j) => KodaCustomSticker(
+        id: (j['id'] ?? '').toString(),
+        url: (j['url'] ?? '').toString(),
+        isAnimated: j['is_animated'] == true || j['isAnimated'] == true,
+        createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'url': url,
+        'is_animated': isAnimated,
+        'created_at': createdAtMs,
+      };
+}
+
+class KodaGifItem {
+  final String id;
+  final String title;
+  final String url;
+  final String previewUrl;
+  final bool isSticker;
+
+  const KodaGifItem({
+    required this.id,
+    this.title = '',
+    required this.url,
+    required this.previewUrl,
+    this.isSticker = false,
+  });
+
+  factory KodaGifItem.fromJson(Map<String, dynamic> j) => KodaGifItem(
+        id: (j['id'] ?? '').toString(),
+        title: (j['title'] ?? '').toString(),
+        url: (j['url'] ?? '').toString(),
+        previewUrl: (j['preview_url'] ?? j['url'] ?? '').toString(),
+        isSticker: j['is_sticker'] == true,
+      );
+}
+
 class KodaChatMessage {
   final String id;
   final int senderTgId;
@@ -2175,10 +2227,13 @@ class KodaChatMessage {
   final bool isAdmin;
   final String text;
   final KodaTrack? track;
-  final String stickerId;
+  final String stickerUrl;
+  final String gifUrl;
   final String imageUrl;
   final String voiceUrl;
   final int voiceDuration;
+  final String voiceTranscript;
+  final Map<String, List<int>> reactions;
   final String replyToSender;
   final String replyToText;
   final int createdAtMs;
@@ -2192,61 +2247,140 @@ class KodaChatMessage {
     this.isAdmin = false,
     required this.text,
     this.track,
-    this.stickerId = '',
+    this.stickerUrl = '',
+    this.gifUrl = '',
     this.imageUrl = '',
     this.voiceUrl = '',
     this.voiceDuration = 0,
+    this.voiceTranscript = '',
+    this.reactions = const {},
     this.replyToSender = '',
     this.replyToText = '',
     this.createdAtMs = 0,
     this.isPending = false,
   });
 
-  factory KodaChatMessage.fromJson(Map<String, dynamic> j) => KodaChatMessage(
-        id: (j['id'] ?? '').toString(),
-        senderTgId: (j['sender_tg_id'] is num) ? (j['sender_tg_id'] as num).toInt() : 0,
-        senderName: (j['sender_name'] ?? 'Слушатель').toString(),
-        avatarUrl: (j['avatar_url'] ?? '').toString(),
-        isAdmin: j['is_admin'] == true,
-        text: (j['text'] ?? '').toString(),
-        track: j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : null,
-        stickerId: (j['sticker_id'] ?? '').toString(),
-        imageUrl: (j['image_url'] ?? '').toString(),
-        voiceUrl: (j['voice_url'] ?? '').toString(),
-        voiceDuration: (j['voice_duration'] is num) ? (j['voice_duration'] as num).toInt() : 0,
-        replyToSender: (j['reply_to_sender'] ?? '').toString(),
-        replyToText: (j['reply_to_text'] ?? '').toString(),
-        createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
+  KodaChatMessage copyWith({
+    String? voiceTranscript,
+    Map<String, List<int>>? reactions,
+    bool? isPending,
+  }) =>
+      KodaChatMessage(
+        id: id,
+        senderTgId: senderTgId,
+        senderName: senderName,
+        avatarUrl: avatarUrl,
+        isAdmin: isAdmin,
+        text: text,
+        track: track,
+        stickerUrl: stickerUrl,
+        gifUrl: gifUrl,
+        imageUrl: imageUrl,
+        voiceUrl: voiceUrl,
+        voiceDuration: voiceDuration,
+        voiceTranscript: voiceTranscript ?? this.voiceTranscript,
+        reactions: reactions ?? this.reactions,
+        replyToSender: replyToSender,
+        replyToText: replyToText,
+        createdAtMs: createdAtMs,
+        isPending: isPending ?? this.isPending,
       );
+
+  factory KodaChatMessage.fromJson(Map<String, dynamic> j) {
+    final parsedRx = <String, List<int>>{};
+    if (j['reactions'] is Map) {
+      (j['reactions'] as Map).forEach((k, v) {
+        if (v is List) {
+          final ids = v.whereType<num>().map((n) => n.toInt()).where((id) => id > 0).toList();
+          if (ids.isNotEmpty) parsedRx[k.toString()] = ids;
+        }
+      });
+    }
+    return KodaChatMessage(
+      id: (j['id'] ?? '').toString(),
+      senderTgId: (j['sender_tg_id'] is num) ? (j['sender_tg_id'] as num).toInt() : 0,
+      senderName: (j['sender_name'] ?? 'Слушатель').toString(),
+      avatarUrl: (j['avatar_url'] ?? '').toString(),
+      isAdmin: j['is_admin'] == true,
+      text: (j['text'] ?? '').toString(),
+      track: j['track'] is Map ? KodaTrack.fromJson(Map<String, dynamic>.from(j['track'] as Map)) : null,
+      stickerUrl: (j['sticker_url'] ?? '').toString(),
+      gifUrl: (j['gif_url'] ?? '').toString(),
+      imageUrl: (j['image_url'] ?? '').toString(),
+      voiceUrl: (j['voice_url'] ?? '').toString(),
+      voiceDuration: (j['voice_duration'] is num) ? (j['voice_duration'] as num).toInt() : 0,
+      voiceTranscript: (j['voice_transcript'] ?? '').toString(),
+      reactions: parsedRx,
+      replyToSender: (j['reply_to_sender'] ?? '').toString(),
+      replyToText: (j['reply_to_text'] ?? '').toString(),
+      createdAtMs: (j['created_at'] is num) ? (j['created_at'] as num).toInt() : 0,
+    );
+  }
 }
 
 class KodaChatTheme {
   final String accentHex;
-  final String wallpaper; // 'dots' | 'aura' | 'matrix' | 'oled' | 'photo'
+  final String myBubbleHex; // '' = match accentHex, or custom #RRGGBB for sent bubbles
+  final String wallpaper; // 'dots' | 'aura' | 'matrix' | 'waves' | 'oled' | 'photo'
   final String bgImageUrl;
+  final double bgDim; // 0.15 .. 0.85
+  final double bgBlur; // 0.0 .. 20.0
+  final String bubbleStyle; // 'glass' | 'gradient' | 'solid' | 'outline' | 'dark'
+  final double bubbleRadius; // 6.0 .. 26.0
+  final double bubbleOpacity; // 0.35 .. 1.0
+  final bool bubbleTail; // true = Telegram asymmetric corner, false = uniform rounded
+  final String inputStyle; // 'capsule' | 'tinted' | 'outline'
+  final double fontSize; // 13.0 .. 17.0
   final String updatedByName;
   final bool isShared;
 
   const KodaChatTheme({
     this.accentHex = '#C5FB06',
+    this.myBubbleHex = '',
     this.wallpaper = 'dots',
     this.bgImageUrl = '',
+    this.bgDim = 0.58,
+    this.bgBlur = 0.0,
+    this.bubbleStyle = 'glass',
+    this.bubbleRadius = 20.0,
+    this.bubbleOpacity = 0.94,
+    this.bubbleTail = true,
+    this.inputStyle = 'capsule',
+    this.fontSize = 14.5,
     this.updatedByName = '',
     this.isShared = false,
   });
 
   factory KodaChatTheme.fromJson(Map<String, dynamic> j, {bool shared = false}) => KodaChatTheme(
         accentHex: (j['accent_hex'] ?? j['accentHex'] ?? '#C5FB06').toString(),
+        myBubbleHex: (j['my_bubble_hex'] ?? j['myBubbleHex'] ?? '').toString(),
         wallpaper: (j['wallpaper'] ?? 'dots').toString(),
         bgImageUrl: (j['bg_image_url'] ?? j['bgImageUrl'] ?? '').toString(),
+        bgDim: (j['bg_dim'] is num) ? (j['bg_dim'] as num).toDouble().clamp(0.15, 0.85).toDouble() : 0.58,
+        bgBlur: (j['bg_blur'] is num) ? (j['bg_blur'] as num).toDouble().clamp(0.0, 20.0).toDouble() : 0.0,
+        bubbleStyle: (j['bubble_style'] ?? j['bubbleStyle'] ?? 'glass').toString(),
+        bubbleRadius: (j['bubble_radius'] is num) ? (j['bubble_radius'] as num).toDouble().clamp(6.0, 26.0).toDouble() : 20.0,
+        bubbleOpacity: (j['bubble_opacity'] is num) ? (j['bubble_opacity'] as num).toDouble().clamp(0.35, 1.0).toDouble() : 0.94,
+        bubbleTail: j['bubble_tail'] != false && j['bubbleTail'] != false,
+        inputStyle: (j['input_style'] ?? j['inputStyle'] ?? 'capsule').toString(),
+        fontSize: (j['font_size'] is num) ? (j['font_size'] as num).toDouble().clamp(13.0, 17.0).toDouble() : 14.5,
         updatedByName: (j['updated_by_name'] ?? '').toString(),
         isShared: shared || j['isShared'] == true,
       );
 
   Map<String, dynamic> toJson() => {
         'accent_hex': accentHex,
+        'my_bubble_hex': myBubbleHex,
         'wallpaper': wallpaper,
         'bg_image_url': bgImageUrl,
+        'bg_dim': bgDim,
+        'bg_blur': bgBlur,
+        'bubble_style': bubbleStyle,
+        'bubble_radius': bubbleRadius,
+        'bubble_opacity': bubbleOpacity,
+        'bubble_tail': bubbleTail,
+        'input_style': inputStyle,
+        'font_size': fontSize,
         'updated_by_name': updatedByName,
         'isShared': isShared,
       };
